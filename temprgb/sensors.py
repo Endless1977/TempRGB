@@ -140,7 +140,7 @@ _DEFAULT_RULES = [
     (r"cpu", r"Clock", r"^(Cores \(Average\)|Core Average|CPU Core #1|Core #1)$", "CPU klok"),
     (r"cpu", r"Load", r"^CPU Total$", "CPU load"),
     (r"cpu", r"Power", r"^(CPU Package|Package)$", "CPU power"),
-    (r"memory|ram|dimm", r"Temperature", r".", "RAM temp"),
+    (r"memory|ram|dimm", r"Temperature", r"^(?!.*(Limit|Critical|Warning|Threshold|Resolution|Low|High)).*$", "RAM temp"),
     (r"^(ram|memory)$", r"Load", r"^Memory$", "RAM gebruik"),
     (r"lpc|mainboard|chip", r"Temperature", r"(VRM|Motherboard|System)", "Moederbord"),
 ]
@@ -148,12 +148,16 @@ _DEFAULT_RULES = [
 
 def auto_select(sensors):
     """Kies een logische standaardset sensoren uit wat LHM vindt."""
-    chosen, used_labels = [], set()
+    chosen, used_labels, ram_hw = [], set(), set()
     items = sorted(sensors.values(), key=lambda s: s.id)
     for hw_re, grp_re, name_re, label in _DEFAULT_RULES:
         for s in items:
             if (re.search(hw_re, s.hw_type, re.I) and re.search(grp_re, s.group, re.I)
                     and re.search(name_re, s.name, re.I)):
+                if label.startswith("RAM temp"):
+                    if s.hardware in ram_hw:
+                        continue  # één temperatuur per geheugenmodule
+                    ram_hw.add(s.hardware)
                 lab = label
                 if lab in used_labels:
                     # bv. tweede RAM-stick: 'RAM temp 2'

@@ -214,6 +214,16 @@ class Renderer:
         return [_scale(c1, bri)] * n
 
 
+def dump_devices(devs):
+    """Schrijf alle apparaten/zones/modi naar het log (diagnose)."""
+    print(f"[rgb] {len(devs)} apparaten van OpenRGB:")
+    for d in devs:
+        print(f"[rgb]  - {d.name} | type {d.type} | leds {d.n_leds} | direct={d.has_direct} | modi: {', '.join(d.mode_names)}")
+        for name, start, cnt, resizable, lo, hi, _z in d.zones:
+            print(f"[rgb]      zone '{name}': start {start}, leds {cnt}"
+                  + (f", instelbaar {lo}-{hi}" if resizable else ""))
+
+
 def _make_devices(raw):
     """RgbDevice-lijst met unieke namen (twee RAM-sticks heten in OpenRGB vaak hetzelfde)."""
     out, seen = [], {}
@@ -223,6 +233,10 @@ def _make_devices(raw):
         if seen[rd.name] > 1:
             rd.name = f"{rd.name} #{seen[rd.name]}"
         out.append(rd)
+    try:
+        dump_devices(out)
+    except Exception as e:
+        print(f"[rgb] dump mislukt: {e}")
     return out
 
 

@@ -1098,6 +1098,13 @@ class TempRGBApp(QObject):
         target = {"MOTHERBOARD": cpu, "GPU": by_label.get("GPU temp", ""),
                   "DRAM": by_label.get("RAM temp", cpu)}
         linked = []
+        # lege ARGB-headers (0 leds) een startwaarde geven, anders gaat er niets naartoe
+        for d in list(self.rgb.devices):
+            for name, _s, cnt, resizable, lo, hi, _z in list(d.zones):
+                if resizable and cnt == 0:
+                    size = max(lo, min(hi, 30))
+                    if self.rgb.resize_zone(d.name, name, size):
+                        linked.append(f"{d.category} '{name}' → {size} leds (pas aan in RGB-tab)")
         for d in self.rgb.devices:
             c = self.rgb.dev_cfg(d.name)
             if c["effect"] != "Niet aansturen" or d.type not in target:
