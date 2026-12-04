@@ -170,11 +170,18 @@ class ScanWorker(QObject):
             self.log.emit("Hulptools zoeken…")
             tools = hwscan.find_all_tools(self.cfg["paths"])
             if self.install:
-                if not tools["lhm"]:
+                if not hwscan.pawnio_installed():
                     hwscan.winget_install("pawnio", self.log.emit)
-                    hwscan.winget_install("lhm", self.log.emit)
+                if not tools["lhm"]:
+                    try:
+                        hwscan.download_lhm(self.log.emit)
+                    except Exception as e:
+                        self.log.emit(f"  LibreHardwareMonitor download mislukt: {e}")
                 if not tools["openrgb"]:
-                    hwscan.winget_install("openrgb", self.log.emit)
+                    try:
+                        hwscan.download_openrgb(self.log.emit)
+                    except Exception as e:
+                        self.log.emit(f"  OpenRGB download mislukt: {e}")
                 if not tools["presentmon"]:
                     try:
                         hwscan.download_presentmon(self.log.emit)
@@ -339,8 +346,9 @@ class MainWindow(QMainWindow):
         r = QMessageBox.question(
             self, "Tools installeren",
             "Ontbrekende tools worden geïnstalleerd:\n\n"
-            "• OpenRGB (winget, GPL, open source)\n"
-            "• LibreHardwareMonitor + PawnIO-driver (winget, open source)\n"
+            "• OpenRGB 1.x portable (openrgb.org / Codeberg, GPL) naar de map tools\\\n"
+            "• LibreHardwareMonitor portable (GitHub, MPL) naar de map tools\\\n"
+            "• PawnIO-driver als die nog ontbreekt (winget)\n"
             "• PresentMon console-exe van Intel (GitHub, MIT) naar de map tools\\\n\n"
             "Hiermee ga je akkoord met de licenties van deze pakketten. Doorgaan?")
         if r == QMessageBox.Yes:
@@ -999,6 +1007,7 @@ class TempRGBApp(QObject):
         if not start_hidden:
             self.win.show()
         self._linked_once = bool(self.cfg["overlay"]["sensors"])
+        self._rgb_linked = False
         self._wait_link = QTimer(self)
         self._wait_link.timeout.connect(self._first_link)
         self._wait_link.start(1000)
@@ -1047,6 +1056,9 @@ class TempRGBApp(QObject):
         self.rgb.request_connect()
         if relink:
             self.auto_link_sensors(force=True)
+            self._rgb_linked = False
+            if not self._wait_link.isActive():
+                self._wait_link.start(1000)
             QTimer.singleShot(12000, self.auto_link_rgb)  # OpenRGB heeft tijd nodig om te scannen
             QTimer.singleShot(4000, self.auto_link_rgb)
         self.win.show_links(res)
@@ -1054,9 +1066,13 @@ class TempRGBApp(QObject):
         config.save(self.cfg)
 
     def _first_link(self):
+        """Koppelt zodra de tools klaar zijn (OpenRGB doet er bij de eerste start even over)."""
         if self.sensors.ok and not self._linked_once:
             self.auto_link_sensors(force=True)
-        if self._linked_once:
+        if self.rgb.connected and self.rgb.devices and not self._rgb_linked:
+            self._rgb_linked = True
+            self.auto_link_rgb()
+        if self._linked_once and self._rgb_linked:
             self._wait_link.stop()
 
     def auto_link_sensors(self, force=False):

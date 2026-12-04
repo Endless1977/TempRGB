@@ -352,6 +352,12 @@ class RgbEngine(threading.Thread):
                 continue
             fps = max(2, min(60, int(self.cfg.get("fps", 20))))
             now = time.monotonic()
+            if not self.devices and now >= next_retry:
+                # OpenRGB is nog apparaten aan het zoeken: af en toe opnieuw vragen
+                self.rescan()
+                self.status = (f"verbonden, {len(self.devices)} apparaten" if self.devices
+                               else "verbonden, OpenRGB zoekt nog apparaten…")
+                next_retry = now + 4
             dt, last = min(0.5, now - last), now
             try:
                 with self._lock:

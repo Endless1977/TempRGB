@@ -171,13 +171,57 @@ def _search_roots():
     return [r for r in roots if r and os.path.isdir(r)]
 
 
+REG_NAMES = {"openrgb": "OpenRGB", "lhm": "LibreHardwareMonitor", "presentmon": "PresentMon"}
+
+
+def _registry_locations(kind):
+    """InstallLocation uit de Windows 'Programma's'-lijst (ook winget-portable installs)."""
+    if os.name != "nt":
+        return []
+    import winreg
+    want = REG_NAMES[kind].lower()
+    out = []
+    for hive, path in ((winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Uninstall"),
+                       (winreg.HKEY_LOCAL_MACHINE, r"Software\Microsoft\Windows\CurrentVersion\Uninstall"),
+                       (winreg.HKEY_LOCAL_MACHINE, r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall")):
+        try:
+            root = winreg.OpenKey(hive, path)
+        except OSError:
+            continue
+        for i in range(winreg.QueryInfoKey(root)[0]):
+            try:
+                sub = winreg.OpenKey(root, winreg.EnumKey(root, i))
+                name = str(winreg.QueryValueEx(sub, "DisplayName")[0]).lower()
+                if want not in name.replace(" ", ""):
+                    continue
+                for val in ("InstallLocation", "DisplayIcon"):
+                    try:
+                        loc = str(winreg.QueryValueEx(sub, val)[0]).strip('"').split(",")[0]
+                        if loc:
+                            out.append(loc if os.path.isdir(loc) else os.path.dirname(loc))
+                    except OSError:
+                        pass
+            except OSError:
+                continue
+    return [o for o in out if o and os.path.isdir(o)]
+
+
 def find_tool(kind, configured=""):
     if configured and os.path.isfile(configured):
         return configured
     pats = TOOL_PATTERNS[kind]
+    la = os.environ.get("LOCALAPPDATA", "")
+    extra = _registry_locations(kind) + [os.path.join(la, "Microsoft", "WinGet", "Links")]
+    for root in extra:
+        for depth in range(0, 3):
+            for pat in pats:
+                hits = [h for h in glob.glob(os.path.join(root, *(["*"] * depth), pat))
+                        if os.path.isfile(h) and "frameview" not in h.lower()]
+                if hits:
+                    return os.path.realpath(sorted(hits, reverse=True)[0])
     for root in _search_roots():
         # beperkte diepte, anders wordt de scan traag
-        for depth in range(0, 4):
+        for depth in range(0, 5):
             for pat in pats:
                 hits = glob.glob(os.path.join(root, *(["*"] * depth), pat))
                 hits = [h for h in hits if os.path.isfile(h) and "frameview" not in h.lower()]
@@ -219,6 +263,77 @@ def winget_install(kind, log=print):
     for t in tail:
         log("  " + t.strip())
     return r.returncode == 0 or "already installed" in (r.stdout or "").lower()
+
+
+def _download(url, dest, log):
+    log(f"download {url.rsplit('/', 1)[-1]} ...")
+    req = urllib.request.Request(url, headers={"User-Agent": "TempRGB"})
+    with urllib.request.urlopen(req, timeout=180) as r, open(dest, "wb") as f:
+        shutil.copyfileobj(r, f)
+    log(f"  {os.path.getsize(dest) // 1024} KB binnen")
+
+
+def _unzip(zip_path, target, log):
+    import zipfile
+    os.makedirs(target, exist_ok=True)
+    with zipfile.ZipFile(zip_path) as z:
+        for m in z.namelist():  # geen paden buiten de doelmap
+            if m.startswith("/") or ".." in m.replace("\\", "/").split("/"):
+                raise RuntimeError(f"onveilig pad in zip: {m}")
+        z.extractall(target)
+    os.remove(zip_path)
+    log(f"  uitgepakt naar {target}")
+
+
+def download_lhm(log=print):
+    """LibreHardwareMonitor (portable, .NET Framework) van GitHub naar tools/."""
+    api = "https://api.github.com/repos/LibreHardwareMonitor/LibreHardwareMonitor/releases/latest"
+    req = urllib.request.Request(api, headers={"User-Agent": "TempRGB"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        rel = json.loads(r.read().decode())
+    assets = {a["name"]: a["browser_download_url"] for a in rel.get("assets", [])}
+    url = assets.get("LibreHardwareMonitor.zip") or next(
+        (u for n, u in assets.items() if n.lower().endswith(".zip")), None)
+    if not url:
+        raise RuntimeError("geen zip in de LibreHardwareMonitor-release")
+    target = os.path.join(config.TOOLS_DIR, "LibreHardwareMonitor")
+    os.makedirs(config.TOOLS_DIR, exist_ok=True)
+    zp = os.path.join(config.TOOLS_DIR, "lhm.zip")
+    _download(url, zp, log)
+    _unzip(zp, target, log)
+    return find_tool("lhm")
+
+
+OPENRGB_FALLBACK = ("https://codeberg.org/OpenRGB/OpenRGB/releases/download/release_1.1/"
+                    "OpenRGB_1.1_Windows_64_8e16de2.zip")
+
+
+def download_openrgb(log=print):
+    """OpenRGB portable (Windows 64-bit) van openrgb.org/codeberg naar tools/."""
+    url = None
+    try:
+        req = urllib.request.Request("https://openrgb.org/releases.html", headers={"User-Agent": "TempRGB"})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            html = r.read().decode("utf-8", "replace")
+        m = re.search(r'https://codeberg\.org/OpenRGB/OpenRGB/releases/download/release_[\d.]+/'
+                      r'OpenRGB_[\d.]+_Windows_64_[0-9a-f]+\.zip', html)
+        url = m.group(0) if m else None
+    except Exception as e:
+        log(f"  releasepagina niet bereikbaar ({e}), gebruik bekende link")
+    url = url or OPENRGB_FALLBACK
+    target = os.path.join(config.TOOLS_DIR, "OpenRGB")
+    os.makedirs(config.TOOLS_DIR, exist_ok=True)
+    zp = os.path.join(config.TOOLS_DIR, "openrgb.zip")
+    _download(url, zp, log)
+    _unzip(zp, target, log)
+    return find_tool("openrgb")
+
+
+def pawnio_installed():
+    if os.name != "nt":
+        return True
+    r = subprocess.run(["sc", "query", "PawnIO"], capture_output=True, text=True, creationflags=NOWIN)
+    return r.returncode == 0 and "SERVICE_NAME" in r.stdout.upper()
 
 
 def download_presentmon(log=print):
