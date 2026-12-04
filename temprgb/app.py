@@ -157,6 +157,9 @@ class ScanWorker(QObject):
                 self.log.emit(f"  RAM {r['slot']}: {r['maker']} {r['part']} {r['gb']}GB"
                               + (f"  → {rgb}" if rgb else ""))
             self.log.emit(f"  Administrator: {'ja' if hw['admin'] else 'NEE (sensoren/FPS/RAM-RGB werken dan niet)'}")
+            note = hwscan.ram_speed_note(hw["ram"])
+            if note:
+                self.log.emit("  ℹ " + note)
             conf = hwscan.conflicts(hw["processes"])
             res["conflicts"] = conf
             for c in conf:
@@ -279,6 +282,7 @@ class MainWindow(QMainWindow):
 
     def add_log(self, text):
         self.log.appendPlainText(text)
+        print("[scan] " + text)
 
     def show_links(self, res):
         self.links.clear()
@@ -1030,19 +1034,29 @@ def relaunch_as_admin():
         return False
     import ctypes
     exe = sys.executable
-    if exe.lower().endswith("python.exe"):
+    if exe.lower().endswith("python.exe") and "--debug" not in sys.argv:
         pw = exe[:-10] + "pythonw.exe"
         if os.path.isfile(pw):
             exe = pw
     script = os.path.join(config.BASE_DIR, "TempRGB.pyw")
     args = " ".join([f'"{script}"'] + [a for a in sys.argv[1:]] + ["--no-admin"])
     r = ctypes.windll.shell32.ShellExecuteW(None, "runas", exe, args, config.BASE_DIR, 1)
+    print(f"herstart als administrator: {exe} {args} -> {r}")
+    if r <= 32:
+        print("UAC geweigerd of mislukt; verder zonder adminrechten")
     return r > 32
 
 
+def _qt_log(mode, context, message):
+    print(f"[Qt] {message}")
+
+
 def main():
+    from PySide6.QtCore import qInstallMessageHandler
+    print(f"admin: {hwscan.is_admin()}  map: {config.BASE_DIR}")
     if relaunch_as_admin():
         return
+    qInstallMessageHandler(_qt_log)
     if os.name == "nt":
         import ctypes
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Endless.TempRGB")
@@ -1050,7 +1064,9 @@ def main():
     qapp.setQuitOnLastWindowClosed(False)
     qapp.setStyle("Fusion")
     _dark(qapp)
+    print("venster opbouwen…")
     app = TempRGBApp(qapp, start_hidden="--tray" in sys.argv)
+    print("gestart")
     qapp.aboutToQuit.connect(lambda: config.save(app.cfg))
     sys.exit(qapp.exec())
 

@@ -19,7 +19,10 @@ SESSION = "TempRGB_FPS"
 def foreground_pid():
     if os.name != "nt":
         return 0
+    from ctypes import wintypes
     user32 = ctypes.windll.user32
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(ctypes.c_ulong)]
     hwnd = user32.GetForegroundWindow()
     pid = ctypes.c_ulong(0)
     user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))

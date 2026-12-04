@@ -23,7 +23,8 @@ NOWIN = CREATE_NO_WINDOW if os.name == "nt" else 0
 PCI_VENDORS = {"1043": "ASUS", "10DE": "NVIDIA (Founders Edition)", "1462": "MSI",
                "1458": "Gigabyte", "3842": "EVGA", "19DA": "Zotac", "1569": "Palit/Gainward",
                "196E": "PNY", "1B4C": "KFA2/Galax", "1682": "XFX", "174B": "Sapphire",
-               "148C": "PowerColor", "1849": "ASRock", "7377": "Colorful", "10B0": "Gainward"}
+               "148C": "PowerColor", "1849": "ASRock", "7377": "Colorful", "10B0": "Gainward",
+               "17AA": "Lenovo (OEM)", "1028": "Dell (OEM)", "103C": "HP (OEM)"}
 
 RAM_VENDORS = {"029E": "Corsair", "CE00": "Samsung", "80CE": "Samsung", "AD00": "SK Hynix",
                "2C00": "Micron/Crucial", "04CD": "G.Skill", "0198": "Kingston",
@@ -146,6 +147,16 @@ def conflicts(processes):
     return found
 
 
+def ram_speed_note(ram):
+    """Corsair-partnummer bevat de geadverteerde snelheid (…6000Z30 = 6000 MT/s)."""
+    for r in ram:
+        m = re.search(r"(\d{4})[A-Z]\d{2}$", r.get("part", ""))
+        if m and r.get("speed") and int(r["speed"]) < int(m.group(1)) - 200:
+            return (f"RAM draait op {r['speed']} MT/s, het geheugen is {m.group(1)} MT/s: "
+                    f"EXPO/XMP staat waarschijnlijk uit in de BIOS.")
+    return ""
+
+
 # ------------------------------------------------------------------ tools zoeken
 
 def _search_roots():
@@ -169,7 +180,7 @@ def find_tool(kind, configured=""):
         for depth in range(0, 4):
             for pat in pats:
                 hits = glob.glob(os.path.join(root, *(["*"] * depth), pat))
-                hits = [h for h in hits if os.path.isfile(h)]
+                hits = [h for h in hits if os.path.isfile(h) and "frameview" not in h.lower()]
                 if hits:
                     hits.sort(reverse=True)  # hoogste versie eerst
                     return hits[0]
@@ -342,6 +353,7 @@ def expectations(hw):
             note = {"ASUS": "ASUS Aura GPU (I2C)",
                     "NVIDIA (Founders Edition)": "alleen het witte logo; OpenRGB-ondersteuning beperkt",
                     "MSI": "MSI Mystic Light GPU", "EVGA": "EVGA GPU", "Gigabyte": "Gigabyte RGB Fusion GPU",
+                    "Lenovo (OEM)": "OEM-kaart uit een Lenovo Legion: geen RGB-aansturing via OpenRGB bekend",
                     }.get(g["brand"], "afhankelijk van merk/model")
             exp.append(("Videokaart", f"{g['name']} ({g['brand']}) → {note}", "GPU"))
     rgb_ram = [r for r in hw["ram"] if ram_rgb_guess(r["part"])]

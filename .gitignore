@@ -4,3 +4,4 @@ scan_rapport.txt
 tools/
 __pycache__/
 *.pyc
+temprgb.log*
