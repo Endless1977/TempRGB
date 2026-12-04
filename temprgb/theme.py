@@ -4,7 +4,7 @@ Alle iconen worden met QPainter getekend, dus er zijn geen plaatjes nodig.
 """
 from PySide6.QtCore import Qt, QPointF, QRectF, QSize
 from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QIcon, QLinearGradient, QPainter,
-                           QPainterPath, QPen, QPixmap, QPolygonF)
+                           QPainterPath, QPen, QPixmap, QPolygonF, QRadialGradient)
 from PySide6.QtWidgets import (QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QLabel,
                                QVBoxLayout, QWidget)
 
@@ -21,12 +21,12 @@ GREEN = "#22D36B"
 
 QSS = f"""
 * {{ font-family: "Segoe UI", "Bahnschrift", sans-serif; font-size: 10pt; color: {TEXT}; }}
-QMainWindow, QWidget#root {{ background: {BG}; }}
+QMainWindow {{ background: {BG}; }}
 QWidget {{ background: transparent; }}
 QToolTip {{ background: {PANEL2}; border: 1px solid {ACCENT}; color: {TEXT}; padding: 4px; }}
 
 /* ---------- tabs ---------- */
-QTabWidget::pane {{ border: none; border-top: 2px solid {BORDER}; top: -2px; background: {BG}; }}
+QTabWidget::pane {{ border: none; border-top: 2px solid #2A7FE0; top: -2px; background: transparent; }}
 QTabBar {{ qproperty-drawBase: 0; }}
 QTabBar::tab {{
     background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #0E2346, stop:1 #081733);
@@ -105,8 +105,8 @@ QPlainTextEdit {{ font-family: Consolas; font-size: 9pt; color: #BFD8F5; }}
 
 /* ---------- panelen ---------- */
 QFrame#panel {{ background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #0A1A35, stop:1 #071226);
-                border: 1px solid #1D5AA3; border-radius: 12px; }}
-QFrame#section {{ background: #081730; border: 1px solid #1B4C88; border-radius: 10px; }}
+                border: 1px solid #2C8BFF; border-radius: 12px; }}
+QFrame#section {{ background: #081730; border: 1px solid #2366B8; border-radius: 10px; }}
 QFrame#sectionHead {{ background: #0C2245; border: none; border-top-left-radius: 10px;
                       border-top-right-radius: 10px; border-bottom: 1px solid #17406F; }}
 QFrame#info {{ background: #081A36; border: 1px solid #1B4C88; border-radius: 10px; }}
@@ -163,7 +163,92 @@ def stylesheet():
     return QSS.replace("@ASSETS@", d.replace("\\", "/"))
 
 
-def glow(widget, color=ACCENT, radius=26, strength=150):
+class GlowRoot(QWidget):
+    """Achtergrond van het venster die neon-glow rond geregistreerde widgets tekent.
+
+    Eén keer tekenen voor het hele venster is veel lichter dan een
+    QGraphicsEffect per widget, en glows kunnen zo in elkaar overlopen.
+    """
+    current = None
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("root")
+        self.items = []          # (widget, kleur, grootte, sterkte, radius)
+        self.tabwidget = None
+        GlowRoot.current = self
+
+    def add(self, widget, color=ACCENT, size=18, strength=120, radius=12):
+        self.items.append((widget, QColor(color), size, strength, radius))
+        widget.installEventFilter(self)
+
+    def set_tabs(self, tabs):
+        self.tabwidget = tabs
+        tabs.currentChanged.connect(lambda _i: self.update())
+        tabs.tabBar().installEventFilter(self)
+
+    def eventFilter(self, obj, ev):
+        if ev.type() in (ev.Type.Move, ev.Type.Resize, ev.Type.Show, ev.Type.Hide):
+            self.update()
+        return False
+
+    @staticmethod
+    def _halo(p, rect, color, size, strength, radius):
+        steps = max(4, int(size / 2))
+        for i in range(steps, 0, -1):
+            f = i / steps
+            c = QColor(color)
+            c.setAlpha(int(strength * (1 - f) ** 1.6))
+            grow = size * f
+            p.setPen(QPen(c, size / steps * 1.6))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(rect.adjusted(-grow, -grow, grow, grow), radius + grow, radius + grow)
+        # felle rand
+        c = QColor(color)
+        c.setAlpha(min(255, strength + 60))
+        p.setPen(QPen(c, 1.4))
+        p.drawRoundedRect(rect.adjusted(-0.5, -0.5, 0.5, 0.5), radius, radius)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor(BG))
+        # zachte blauwe lichtval bovenin en een gloed rechtsonder
+        for cx, cy, r, a in ((self.width() * 0.5, -self.height() * 0.15, self.width() * 0.7, 70),
+                             (self.width() * 0.95, self.height() * 1.05, self.width() * 0.35, 40)):
+            g = QRadialGradient(QPointF(cx, cy), r)
+            c = QColor(ACCENT)
+            c.setAlpha(a)
+            g.setColorAt(0, c)
+            c2 = QColor(ACCENT)
+            c2.setAlpha(0)
+            g.setColorAt(1, c2)
+            p.fillRect(self.rect(), QBrush(g))
+        # actief tabblad
+        if self.tabwidget is not None:
+            bar = self.tabwidget.tabBar()
+            r = bar.tabRect(bar.currentIndex())
+            if r.isValid():
+                tl = bar.mapTo(self, r.topLeft())
+                rect = QRectF(tl.x() + 1, tl.y() + 1, r.width() - 8, r.height() + 4)
+                self._halo(p, rect, QColor(ACCENT_LIGHT), 16, 150, 10)
+        for w, color, size, strength, radius in self.items:
+            if not w.isVisible() or w.window() is not self.window():
+                continue
+            tl = w.mapTo(self, w.rect().topLeft())
+            rect = QRectF(tl.x(), tl.y(), w.width(), w.height())
+            if w.inherits("QGroupBox"):
+                rect.adjust(0, 16, 0, 0)  # titel staat boven het kader
+            self._halo(p, rect, color, size, strength, radius)
+        p.end()
+
+
+def glow(widget, color=ACCENT, radius=26, strength=150, corner=12):
+    """Neon-glow om een widget. Via het venster-achtergrond als dat er is."""
+    root = GlowRoot.current
+    if root is not None:
+        root.add(widget, color, max(8, radius * 0.7), strength, corner)
+        return None
     eff = QGraphicsDropShadowEffect(widget)
     c = QColor(color)
     c.setAlpha(strength)
@@ -584,5 +669,14 @@ def status_dot(color):
     return icon("dot", color).pixmap(QSize(26, 26))
 
 
-__all__ = ["QSS", "stylesheet", "GradientBar", "glow", "icon", "EFFECT_ICONS", "DEVICE_ICONS", "Stripes", "Section", "InfoBox",
+def text_glow(label, color=ACCENT_LIGHT, radius=18):
+    """Gloeiende tekst (voor titels)."""
+    eff = QGraphicsDropShadowEffect(label)
+    eff.setColor(QColor(color))
+    eff.setBlurRadius(radius)
+    eff.setOffset(0, 0)
+    label.setGraphicsEffect(eff)
+
+
+__all__ = ["QSS", "GlowRoot", "text_glow", "stylesheet", "GradientBar", "glow", "icon", "EFFECT_ICONS", "DEVICE_ICONS", "Stripes", "Section", "InfoBox",
            "StatusItem", "vsep", "gradient_pixmap", "status_dot", "ACCENT", "ORANGE", "GREEN", "MUTED"]
