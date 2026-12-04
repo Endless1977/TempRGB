@@ -67,7 +67,12 @@ if __name__ == "__main__":
     except BaseException:
         tb = traceback.format_exc()
         print(tb)
-        _error_box("TempRGB kon niet starten:\n\n" + tb[-1500:] + f"\n\nZie ook {LOG_PATH}")
+        if "DLL load failed" in tb and "Qt" in tb:
+            _error_box("Qt (PySide6) kan niet laden: er ontbreekt een Windows-onderdeel.\n\n"
+                       "Draai install.bat opnieuw; die installeert de Visual C++ runtime en zet\n"
+                       "PySide6 opnieuw neer.\n\n" + tb[-600:])
+        else:
+            _error_box("TempRGB kon niet starten:\n\n" + tb[-1500:] + f"\n\nZie ook {LOG_PATH}")
         if "--debug" in sys.argv:
             input("Druk op Enter om te sluiten...")
         sys.exit(1)
