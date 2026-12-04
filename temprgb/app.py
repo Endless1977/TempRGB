@@ -4,17 +4,18 @@ import subprocess
 import sys
 import threading
 
-from PySide6.QtCore import Qt, QTimer, QObject, Signal
+from PySide6.QtCore import Qt, QTimer, QObject, Signal, QSize
 from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPixmap, QFont, QBrush, QLinearGradient
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QColorDialog, QComboBox, QFormLayout, QGridLayout, QGroupBox,
     QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
     QMenu, QMessageBox, QPlainTextEdit, QPushButton, QSlider, QSpinBox, QSystemTrayIcon,
     QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget, QFontComboBox, QSplitter,
-    QAbstractItemView, QDoubleSpinBox,
+    QAbstractItemView, QDoubleSpinBox, QFrame,
 )
 
 from . import config, hwscan
+from . import theme as T
 from .fps import FpsMonitor
 from .overlay import Overlay
 from .rgb import DEFAULT_STOPS, EFFECTS, STOP_NAMES, ZONE_EFFECTS, RgbEngine, temp_color
@@ -115,13 +116,14 @@ class ColorButton(QPushButton):
 
     def __init__(self, color="#FFFFFF"):
         super().__init__()
-        self.setFixedWidth(70)
+        self.setFixedWidth(90)
         self.set_color(color)
         self.clicked.connect(self._pick)
 
     def set_color(self, c):
         self.color = c
-        self.setStyleSheet(f"background:{c}; border:1px solid #555; min-height:20px;")
+        self.setStyleSheet(f"QPushButton {{ background:{c}; border:1px solid #3A6AA8; border-radius:3px;"
+                           f" min-height:26px; padding:0; }} QPushButton:hover {{ border:1px solid #8FD3FF; }}")
 
     def _pick(self):
         c = QColorDialog.getColor(QColor(self.color), self, "Kies kleur")
@@ -215,30 +217,95 @@ class MainWindow(QMainWindow):
         self.cfg = app.cfg
         self.setWindowTitle("TempRGB — RGB & overlay")
         self.setWindowIcon(app.icon)
-        self.resize(980, 680)
+        avail = QApplication.primaryScreen().availableGeometry()
+        self.resize(min(1500, avail.width() - 40), min(1000, avail.height() - 60))
+        root = QWidget()
+        root.setObjectName("root")
+        rv = QVBoxLayout(root)
+        rv.setContentsMargins(14, 12, 14, 6)
         tabs = QTabWidget()
-        tabs.addTab(self._build_scan_tab(), "HW-scan")
-        tabs.addTab(self._build_overlay_tab(), "Overlay")
-        tabs.addTab(self._build_rgb_tab(), "RGB")
-        self.setCentralWidget(tabs)
-        self.status = QLabel()
-        self.statusBar().addPermanentWidget(self.status, 1)
+        tabs.setIconSize(QSize(30, 30))
+        tabs.addTab(self._build_scan_tab(), T.icon("home"), "HW-Scan")
+        tabs.addTab(self._build_overlay_tab(), T.icon("chart"), "Overlay")
+        tabs.addTab(self._build_rgb_tab(), T.icon("rainbow"), "RGB")
+        corner = QWidget()
+        ch = QHBoxLayout(corner)
+        ch.setContentsMargins(0, 0, 4, 4)
+        ch.addWidget(T.Stripes(T.ACCENT, 5, 150, 40))
+        gear = QPushButton()
+        gear.setObjectName("gear")
+        gear.setIcon(T.icon("gear"))
+        gear.setIconSize(QSize(34, 34))
+        gear.setMenu(self._gear_menu())
+        gear.setStyleSheet("QPushButton::menu-indicator { image: none; width: 0; }")
+        ch.addWidget(gear)
+        tabs.setCornerWidget(corner, Qt.TopRightCorner)
+        self.tabs = tabs
+        rv.addWidget(tabs)
+        self.setCentralWidget(root)
+        sb = self.statusBar()
+        sb.setSizeGripEnabled(False)
+        self.st_sens = T.StatusItem("signal")
+        self.st_rgb = T.StatusItem("fan")
+        self.st_fps = T.StatusItem("screen")
+        self.st_adm = T.StatusItem("gear")
+        sbw = QWidget()
+        sbl = QHBoxLayout(sbw)
+        sbl.setContentsMargins(6, 2, 6, 2)
+        for i, it in enumerate((self.st_sens, self.st_rgb, self.st_fps, self.st_adm)):
+            if i:
+                sbl.addWidget(T.vsep())
+            sbl.addWidget(it)
+        sbl.addStretch(1)
+        sbl.addWidget(T.Stripes(T.ORANGE, 3, 90, 26))
+        sb.addPermanentWidget(sbw, 1)
         self._sensor_ids = set()
+        self._admin = hwscan.is_admin()
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._tick)
         self.timer.start(1000)
+
+    def _gear_menu(self):
+        m = QMenu(self)
+        a1 = QAction("Overlay tonen", m, checkable=True)
+        a1.setChecked(self.cfg["overlay"]["enabled"])
+        a1.toggled.connect(lambda b: self.app.set_overlay_visible(b))
+        a2 = QAction("OpenRGB / LibreHardwareMonitor zelf starten", m, checkable=True)
+        a2.setChecked(self.cfg["paths"].get("start_tools", True))
+        a2.toggled.connect(lambda b: self.chk_start_tools.setChecked(b))
+        a3 = QAction("Starten bij aanmelden", m, checkable=True)
+        a3.setChecked(autostart_enabled())
+        a3.toggled.connect(lambda b: self.chk_autostart.setChecked(b))
+        a4 = QAction("Afsluiten", m)
+        a4.triggered.connect(lambda: self.app.quit())
+        m.aboutToShow.connect(lambda: (a1.setChecked(self.cfg["overlay"]["enabled"]),
+                                       a2.setChecked(self.chk_start_tools.isChecked()),
+                                       a3.setChecked(self.chk_autostart.isChecked())))
+        for a in (a1, a2, a3):
+            m.addAction(a)
+        m.addSeparator()
+        m.addAction(a4)
+        return m
 
     # ================= HW-scan =================
     def _build_scan_tab(self):
         w = QWidget()
         v = QVBoxLayout(w)
         row = QHBoxLayout()
+        v.setContentsMargins(6, 14, 6, 6)
         b1 = QPushButton("Scan && koppel automatisch")
-        b1.setMinimumHeight(34)
+        b1.setIcon(T.icon("refresh"))
+        b1.setIconSize(QSize(22, 22))
+        b1.setMinimumHeight(42)
+        T.glow(b1, radius=18, strength=110)
         b1.clicked.connect(lambda: self.app.run_scan(install=False, relink=True))
         b2 = QPushButton("Ontbrekende tools installeren + scan")
+        b2.setIcon(T.icon("link"))
+        b2.setMinimumHeight(42)
         b2.clicked.connect(self._ask_install)
         b3 = QPushButton("Alleen sensoren opnieuw koppelen")
+        b3.setIcon(T.icon("thermo_hot"))
+        b3.setMinimumHeight(42)
         b3.clicked.connect(lambda: self.app.auto_link_sensors(force=True))
         row.addWidget(b1)
         row.addWidget(b2)
@@ -497,16 +564,34 @@ class MainWindow(QMainWindow):
         rc = self.cfg["rgb"]
         w = QWidget()
         v = QVBoxLayout(w)
+        v.setContentsMargins(6, 14, 6, 6)
+        v.setSpacing(10)
         top = QHBoxLayout()
+        pill = QFrame()
+        pill.setObjectName("pill")
+        pl = QHBoxLayout(pill)
+        pl.setContentsMargins(14, 6, 28, 6)
+        pl.setSpacing(12)
         self.rgb_status = QLabel()
-        b_conn = QPushButton("Verbinden met OpenRGB")
-        b_conn.clicked.connect(self.app.rgb.request_connect)
-        b_rescan = QPushButton("Apparaten verversen")
-        b_rescan.clicked.connect(lambda: (self.app.rgb.rescan(), self.rebuild_devices()))
-        b_apply = QPushButton("Opnieuw toepassen")
-        b_apply.clicked.connect(self.app.rgb.apply_now)
-        top.addWidget(self.rgb_status, 1)
-        for b in (b_conn, b_rescan, b_apply):
+        f = self.rgb_status.font()
+        f.setPointSizeF(11.5)
+        self.rgb_status.setFont(f)
+        link_ic = QLabel()
+        link_ic.setPixmap(T.icon("link", T.ORANGE).pixmap(QSize(30, 30)))
+        pl.addWidget(link_ic)
+        pl.addWidget(self.rgb_status)
+        top.addWidget(pill)
+        top.addStretch(1)
+        for text, ic, fn in (("Verbinden met OpenRGB", "link", self.app.rgb.request_connect),
+                             ("Apparaten verversen", "refresh",
+                              lambda: (self.app.rgb.rescan(), self.rebuild_devices())),
+                             ("Opnieuw toepassen", "refresh", self.app.rgb.apply_now)):
+            b = QPushButton(text)
+            b.setIcon(T.icon(ic))
+            b.setIconSize(QSize(22, 22))
+            b.setMinimumHeight(42)
+            b.clicked.connect(fn)
+            T.glow(b, radius=18, strength=110)
             top.addWidget(b)
         v.addLayout(top)
         self.chk_sync = QCheckBox("Alles synchroon (één instelling voor alle apparaten)")
@@ -515,49 +600,83 @@ class MainWindow(QMainWindow):
         v.addWidget(self.chk_sync)
 
         split = QSplitter()
+        left = QFrame()
+        left.setObjectName("panel")
+        ll = QVBoxLayout(left)
+        ll.setContentsMargins(6, 6, 6, 6)
         self.dev_tree = QTreeWidget()
-        self.dev_tree.setHeaderLabels(["Apparaat / zone (fans per header)", "Leds", "Effect"])
+        self.dev_tree.setStyleSheet("QTreeWidget { border: none; background: transparent; }")
+        self.dev_tree.setHeaderLabels(["Apparaat / zone (fans per leds)", "", "Effect"])
+        self.dev_tree.setIconSize(QSize(24, 24))
+        self.dev_tree.setIndentation(18)
         self.dev_tree.currentItemChanged.connect(self._dev_selected)
-        split.addWidget(self.dev_tree)
+        hdr = self.dev_tree.header()
+        hdr.setSectionResizeMode(0, QHeaderView.Stretch)
+        hdr.setSectionResizeMode(1, QHeaderView.Fixed)
+        hdr.setSectionResizeMode(2, QHeaderView.Fixed)
+        hdr.setStretchLastSection(False)
+        self.dev_tree.setColumnWidth(1, 60)
+        self.dev_tree.setColumnWidth(2, 210)
+        ll.addWidget(self.dev_tree)
+        T.glow(left, radius=30, strength=120)
+        split.addWidget(left)
 
-        ed = QWidget()
-        ev = QVBoxLayout(ed)
+        right = QFrame()
+        right.setObjectName("panel")
+        T.glow(right, radius=30, strength=120)
+        ev = QVBoxLayout(right)
+        ev.setContentsMargins(12, 12, 12, 12)
+        ev.setSpacing(10)
+        th = QHBoxLayout()
+        self.e_title_icon = QLabel()
+        self.e_title_icon.setPixmap(T.icon("rainbow").pixmap(QSize(40, 40)))
         self.e_title = QLabel()
-        f = self.e_title.font()
-        f.setBold(True)
-        f.setPointSize(f.pointSize() + 2)
-        self.e_title.setFont(f)
-        ev.addWidget(self.e_title)
-        g1 = QGroupBox("Effect")
-        g = QFormLayout(g1)
+        self.e_title.setObjectName("title")
+        self.e_dot = QLabel()
+        th.addWidget(self.e_title_icon)
+        th.addWidget(self.e_title, 1)
+        th.addWidget(self.e_dot)
+        ev.addLayout(th)
+
+        sec1 = T.Section("Effect", "sparkle")
+        g = QFormLayout(sec1.body)
+        g.setContentsMargins(16, 10, 16, 12)
+        g.setHorizontalSpacing(30)
+        g.setVerticalSpacing(8)
         self.e_effect = QComboBox()
+        self.e_effect.setIconSize(QSize(24, 24))
+        self.e_effect.setMinimumHeight(36)
         self.e_color = ColorButton()
         self.e_color2 = ColorButton()
-        self.e_speed = QSlider(Qt.Horizontal)
-        self.e_speed.setRange(1, 200)
-        self.e_bri = QSlider(Qt.Horizontal)
-        self.e_bri.setRange(0, 100)
+        self.e_speed, speed_row, self.e_speed_lbl = self._slider_row(1, 200)
+        self.e_bri, bri_row, self.e_bri_lbl = self._slider_row(0, 100)
         self.e_hw = QComboBox()
         self.e_leds = QSpinBox()
         self.e_leds.setRange(0, 300)
         self.e_leds_btn = QPushButton("Toepassen")
+        self.e_leds_btn.setIcon(T.icon("check"))
         lr = QHBoxLayout()
-        lr.addWidget(self.e_leds)
-        lr.addWidget(self.e_leds_btn)
+        lr.setContentsMargins(0, 0, 0, 0)
+        lr.addWidget(self.e_leds, 1)
+        lr.addSpacing(20)
+        lr.addWidget(self.e_leds_btn, 1)
         self.e_leds_row = QWidget()
         self.e_leds_row.setLayout(lr)
-        lr.setContentsMargins(0, 0, 0, 0)
+        self.e_leds_label = QLabel("Leds op deze header")
         g.addRow("Effect", self.e_effect)
         g.addRow("Kleur 1", self.e_color)
         g.addRow("Kleur 2", self.e_color2)
-        g.addRow("Snelheid", self.e_speed)
-        g.addRow("Helderheid", self.e_bri)
+        g.addRow("Snelheid", speed_row)
+        g.addRow("Helderheid", bri_row)
         g.addRow("Hardware-modus", self.e_hw)
-        g.addRow("Leds op deze header", self.e_leds_row)
-        ev.addWidget(g1)
+        g.addRow(self.e_leds_label, self.e_leds_row)
+        ev.addWidget(sec1)
 
-        g2 = QGroupBox("Temperatuur-kleuren (vloeiende overgang tussen de punten)")
-        tg = QGridLayout(g2)
+        sec2 = T.Section("Temperatuur-kleuren (vloeiende overgang tussen de punten)", "thermo_cold")
+        tg = QGridLayout(sec2.body)
+        tg.setContentsMargins(16, 10, 16, 12)
+        tg.setHorizontalSpacing(24)
+        tg.setVerticalSpacing(6)
         self.e_sensor = QComboBox()
         tg.addWidget(QLabel("Sensor"), 0, 0)
         tg.addWidget(self.e_sensor, 0, 1, 1, 3)
@@ -567,6 +686,7 @@ class MainWindow(QMainWindow):
             sp.setRange(0, 120)
             sp.setSuffix(" °C")
             cb = ColorButton()
+            cb.setFixedWidth(116)
             tg.addWidget(QLabel(name), i + 1, 0)
             tg.addWidget(sp, i + 1, 1)
             tg.addWidget(cb, i + 1, 2)
@@ -580,19 +700,17 @@ class MainWindow(QMainWindow):
         self.e_smooth.setSuffix(" s")
         tg.addWidget(QLabel("Overgangstijd"), 5, 0)
         tg.addWidget(self.e_smooth, 5, 1)
-        self.e_preview = QLabel()
-        self.e_preview.setMinimumHeight(22)
+        tg.setColumnStretch(3, 1)
+        self.e_preview = T.GradientBar(temp_color)
         tg.addWidget(self.e_preview, 6, 0, 1, 4)
         self.e_now = QLabel()
         tg.addWidget(self.e_now, 7, 0, 1, 4)
-        ev.addWidget(g2)
-        self.e_info = QLabel()
-        self.e_info.setWordWrap(True)
+        ev.addWidget(sec2)
+        self.e_info = T.InfoBox()
         ev.addWidget(self.e_info)
         ev.addStretch()
-        split.addWidget(ed)
-        split.setSizes([460, 500])
-        self.dev_tree.setColumnWidth(0, 300)
+        split.addWidget(right)
+        split.setSizes([640, 800])
         v.addWidget(split, 1)
 
         self.e_effect.currentTextChanged.connect(lambda t: self._edit("effect", t))
@@ -609,6 +727,22 @@ class MainWindow(QMainWindow):
         self._dev_sig = None
         return w
 
+    def _slider_row(self, lo, hi):
+        sl = QSlider(Qt.Horizontal)
+        sl.setRange(lo, hi)
+        lbl = QLabel()
+        lbl.setObjectName("valueBox")
+        lbl.setFixedWidth(70)
+        lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        sl.valueChanged.connect(lambda x: lbl.setText(f"{x}%"))
+        row = QWidget()
+        h = QHBoxLayout(row)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.addWidget(sl, 1)
+        h.addSpacing(14)
+        h.addWidget(lbl)
+        return sl, row, lbl
+
     def _sync_toggled(self, on):
         self.cfg["rgb"]["sync_all"] = on
         self.rebuild_devices()
@@ -624,15 +758,20 @@ class MainWindow(QMainWindow):
         self.dev_tree.blockSignals(True)
         self.dev_tree.clear()
         if self.cfg["rgb"].get("sync_all"):
-            it = QTreeWidgetItem(self.dev_tree, ["★ Alle apparaten", "", ""])
+            it = QTreeWidgetItem(self.dev_tree, ["Alle apparaten", "", ""])
+            it.setIcon(0, T.icon("rainbow"))
             it.setData(0, Qt.UserRole, "__alle__")
         for d in self.app.rgb.devices:
             it = QTreeWidgetItem(self.dev_tree, [f"{d.category}: {d.name}", str(d.n_leds), ""])
+            it.setIcon(0, T.icon(T.DEVICE_ICONS.get(d.type, "leds")))
+            it.setToolTip(0, f"{d.category}: {d.name}")
             it.setData(0, Qt.UserRole, d.name)
             if not self.cfg["rgb"].get("sync_all"):
                 for z in d.zones:
                     label = z[0] + ("  (ARGB-header)" if z[3] else "")
                     zi = QTreeWidgetItem(it, [label, str(z[2]), ""])
+                    zi.setIcon(0, T.icon("leds" if z[3] or z[2] > 1 else "monitor"))
+                    zi.setToolTip(0, label)
                     zi.setData(0, Qt.UserRole, f"{d.name}::{z[0]}")
                 it.setExpanded(True)
         self._update_tree_effects()
@@ -660,7 +799,12 @@ class MainWindow(QMainWindow):
             it = stack.pop()
             key = it.data(0, Qt.UserRole)
             if key:
-                it.setText(2, self.app.rgb.dev_cfg(key)["effect"])
+                eff = self.app.rgb.dev_cfg(key)["effect"]
+                it.setText(2, eff)
+                it.setIcon(2, T.icon(T.EFFECT_ICONS.get(eff, "static"), T.ACCENT_LIGHT))
+                if "::" in key:
+                    it.setIcon(0, T.icon("rainbow") if eff in ("Regenboog", "Regenboog-golf", "Kleurwissel")
+                               else T.icon("leds" if it.text(1) not in ("0", "1") else "monitor"))
             stack.extend(it.child(i) for i in range(it.childCount()))
 
     def _refresh_sensor_combo(self, want):
@@ -693,12 +837,17 @@ class MainWindow(QMainWindow):
         self._loading = True
         self.e_title.setText(item.text(0))
         self.e_effect.clear()
-        self.e_effect.addItems(ZONE_EFFECTS if is_zone else EFFECTS)
+        for e in (ZONE_EFFECTS if is_zone else EFFECTS):
+            self.e_effect.addItem(T.icon(T.EFFECT_ICONS.get(e, "static")), e)
         self.e_effect.setCurrentText(c["effect"])
+        self.e_title_icon.setPixmap(item.icon(0).pixmap(QSize(40, 40)) if not is_zone
+                                    else T.icon("rainbow").pixmap(QSize(40, 40)))
         self.e_color.set_color(c["color"])
         self.e_color2.set_color(c["color2"])
         self.e_speed.setValue(int(c["speed"]))
         self.e_bri.setValue(int(c["brightness"]))
+        self.e_speed_lbl.setText(f"{int(c['speed'])}%")
+        self.e_bri_lbl.setText(f"{int(c['brightness'])}%")
         self.e_hw.clear()
         self.e_hw.addItems(dev.mode_names if dev else
                            sorted({m for d in self.app.rgb.devices for m in d.mode_names}))
@@ -712,6 +861,7 @@ class MainWindow(QMainWindow):
             self.e_stop_c[i].set_color(col)
         self.e_smooth.setValue(float(c.get("smooth", 3.0)))
         self.e_leds_row.setVisible(bool(zone and zone[3]))
+        self.e_leds_label.setVisible(bool(zone and zone[3]))
         if zone and zone[3]:
             self.e_leds.setRange(zone[4], zone[5])
             self.e_leds.setValue(zone[2])
@@ -731,22 +881,7 @@ class MainWindow(QMainWindow):
         self._loading = False
 
     def _draw_preview(self, stops):
-        st = sorted(stops, key=lambda s: s[0])
-        lo, hi = st[0][0] - 10, st[-1][0] + 10
-        pm = QPixmap(400, 22)
-        p = QPainter(pm)
-        for x in range(400):
-            temp = lo + (hi - lo) * x / 399
-            p.setPen(QColor(*temp_color(temp, st)))
-            p.drawLine(x, 0, x, 21)
-        for t, _c in st:
-            x = min(370, max(0, int((t - lo) / (hi - lo) * 399) - 10))
-            p.setPen(QColor("black"))
-            p.drawText(x + 1, 16, f"{t}°")
-            p.setPen(QColor("white"))
-            p.drawText(x, 15, f"{t}°")
-        p.end()
-        self.e_preview.setPixmap(pm)
+        self.e_preview.set_stops(stops)
 
     def _edit_stops(self):
         if self._loading:
@@ -804,10 +939,12 @@ class MainWindow(QMainWindow):
         if self.isVisible():
             self._update_rgb_live()
         self.rgb_status.setText("OpenRGB: " + self.app.rgb.status)
+        self.e_dot.setPixmap(T.status_dot(T.GREEN if self.app.rgb.connected else "#E0453A"))
         fps = self.app.fps.status if self.app.fps else "—"
-        self.status.setText(f"Sensoren: {'OK (' + str(len(s.sensors)) + ')' if s.ok else s.error[:50]}"
-                            f"   |   RGB: {self.app.rgb.status}   |   FPS: {fps}"
-                            f"   |   admin: {'ja' if hwscan.is_admin() else 'nee'}")
+        self.st_sens.setText(f"Sensoren: {'OK (' + str(len(s.sensors)) + ')' if s.ok else s.error[:50]}")
+        self.st_rgb.setText(f"RGB: {self.app.rgb.status}")
+        self.st_fps.setText(f"FPS: {fps}")
+        self.st_adm.setText(f"admin: {'ja' if self._admin else 'nee'}")
 
     def closeEvent(self, e):
         # sluiten = naar systeemvak
@@ -1064,6 +1201,7 @@ def main():
     qapp.setQuitOnLastWindowClosed(False)
     qapp.setStyle("Fusion")
     _dark(qapp)
+    qapp.setStyleSheet(T.stylesheet())
     print("venster opbouwen…")
     app = TempRGBApp(qapp, start_hidden="--tray" in sys.argv)
     print("gestart")
