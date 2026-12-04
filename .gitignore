@@ -1,0 +1,6 @@
+config.json
+config.json.tmp
+scan_rapport.txt
+tools/
+__pycache__/
+*.pyc
