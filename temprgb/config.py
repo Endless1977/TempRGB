@@ -45,6 +45,11 @@ DEFAULTS = {
         "fps": 20,
         "devices": {},                   # naam -> {"effect","color","color2","speed","brightness","hw_mode","sensor","t_min","t_max"}
     },
+    "fans": {
+        "channels": {},                  # control-id -> {"mode","fixed","sensor","points","hysteresis","step"}
+        "advanced_unlocked": False,
+        "no_safety": False,
+    },
     "paths": {
         "lhm_url": "http://127.0.0.1:8085/data.json",
         "lhm_exe": "",

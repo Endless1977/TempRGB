@@ -1,0 +1,901 @@
+"""Tabbladen Ventilatoren, Overklokken en Geavanceerd."""
+import json
+import os
+import time
+
+from PySide6.QtCore import Qt, QPointF, QRectF, QTimer, QSize
+from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QBrush, QLinearGradient
+from PySide6.QtWidgets import (
+    QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QFrame,
+    QGridLayout, QHBoxLayout, QHeaderView, QLabel, QMessageBox, QPushButton, QSlider, QSpinBox,
+    QSplitter, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+)
+
+from . import config, hwcontrol, theme as T, tuning
+
+WARN = "#FF4D3A"
+
+
+# ================================================================== fancurve-editor
+
+class CurveEditor(QWidget):
+    """Sleepbare fancurve: x = temperatuur (20-100 °C), y = fan-% (0-100)."""
+
+    def __init__(self, on_change):
+        super().__init__()
+        self.on_change = on_change
+        self.points = []
+        self.min_duty = 25
+        self.emergency = 90
+        self.cur_temp = None
+        self.cur_duty = None
+        self._drag = None
+        self.setMinimumHeight(260)
+        self.setMouseTracking(True)
+
+    def set_points(self, pts):
+        self.points = sorted([list(p) for p in pts])
+        self.update()
+
+    def _area(self):
+        return QRectF(48, 14, self.width() - 62, self.height() - 46)
+
+    def _to_px(self, t, v):
+        a = self._area()
+        return QPointF(a.left() + (t - 20) / 80 * a.width(), a.bottom() - v / 100 * a.height())
+
+    def _from_px(self, p):
+        a = self._area()
+        t = 20 + (p.x() - a.left()) / a.width() * 80
+        v = (a.bottom() - p.y()) / a.height() * 100
+        return max(20, min(100, round(t))), max(0, min(100, round(v)))
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        a = self._area()
+        p.fillRect(self.rect(), QColor("#061226"))
+        # noodzone en minimumzone
+        if self.emergency < 100:
+            x = self._to_px(self.emergency, 0).x()
+            p.fillRect(QRectF(x, a.top(), a.right() - x, a.height()), QColor(255, 60, 40, 35))
+        if self.min_duty > 0:
+            y = self._to_px(20, self.min_duty).y()
+            p.fillRect(QRectF(a.left(), y, a.width(), a.bottom() - y), QColor(255, 160, 40, 22))
+        # raster
+        p.setPen(QPen(QColor("#16345E"), 1))
+        f = QFont(p.font())
+        f.setPointSizeF(8.5)
+        p.setFont(f)
+        for t in range(20, 101, 10):
+            x = self._to_px(t, 0).x()
+            p.drawLine(QPointF(x, a.top()), QPointF(x, a.bottom()))
+            p.setPen(QColor(T.MUTED))
+            p.drawText(QRectF(x - 20, a.bottom() + 4, 40, 16), Qt.AlignCenter, f"{t}°")
+            p.setPen(QPen(QColor("#16345E"), 1))
+        for v in range(0, 101, 20):
+            y = self._to_px(20, v).y()
+            p.drawLine(QPointF(a.left(), y), QPointF(a.right(), y))
+            p.setPen(QColor(T.MUTED))
+            p.drawText(QRectF(0, y - 8, 42, 16), Qt.AlignRight | Qt.AlignVCenter, f"{v}%")
+            p.setPen(QPen(QColor("#16345E"), 1))
+        if not self.points:
+            p.end()
+            return
+        pts = sorted(self.points)
+        path = QPainterPath(self._to_px(20, pts[0][1]))
+        for t, v in pts:
+            path.lineTo(self._to_px(t, v))
+        path.lineTo(self._to_px(100, pts[-1][1]))
+        fill = QPainterPath(path)
+        fill.lineTo(self._to_px(100, 0))
+        fill.lineTo(self._to_px(20, 0))
+        g = QLinearGradient(0, a.top(), 0, a.bottom())
+        g.setColorAt(0, QColor(30, 155, 255, 90))
+        g.setColorAt(1, QColor(30, 155, 255, 5))
+        p.fillPath(fill, QBrush(g))
+        glow = QColor(T.ACCENT)
+        glow.setAlpha(70)
+        p.setPen(QPen(glow, 7))
+        p.drawPath(path)
+        p.setPen(QPen(QColor("#5CC4FF"), 2.4))
+        p.drawPath(path)
+        for t, v in pts:
+            c = self._to_px(t, v)
+            p.setBrush(QColor("white"))
+            p.setPen(QPen(QColor(T.ACCENT), 2))
+            p.drawEllipse(c, 6, 6)
+        if self.cur_temp is not None:
+            x = self._to_px(max(20, min(100, self.cur_temp)), 0).x()
+            p.setPen(QPen(QColor(T.ORANGE), 1.5, Qt.DashLine))
+            p.drawLine(QPointF(x, a.top()), QPointF(x, a.bottom()))
+            if self.cur_duty is not None:
+                c = self._to_px(max(20, min(100, self.cur_temp)), self.cur_duty)
+                p.setBrush(QColor(T.ORANGE))
+                p.setPen(Qt.NoPen)
+                p.drawEllipse(c, 5, 5)
+                p.setPen(QColor(T.ORANGE))
+                p.drawText(QRectF(c.x() + 8, c.y() - 20, 140, 16), Qt.AlignLeft,
+                           f"{self.cur_temp:.0f}°C → {self.cur_duty:.0f}%")
+        p.end()
+
+    def _hit(self, pos):
+        for i, (t, v) in enumerate(self.points):
+            c = self._to_px(t, v)
+            if (c.x() - pos.x()) ** 2 + (c.y() - pos.y()) ** 2 < 120:
+                return i
+        return None
+
+    def mousePressEvent(self, e):
+        i = self._hit(e.position())
+        if e.button() == Qt.RightButton and i is not None and len(self.points) > 2:
+            del self.points[i]
+            self._changed()
+            return
+        if i is None and e.button() == Qt.LeftButton and len(self.points) < 10:
+            self.points.append(list(self._from_px(e.position())))
+            self.points.sort()
+            i = self._hit(e.position())
+            self._changed()
+        self._drag = i
+
+    def mouseMoveEvent(self, e):
+        if self._drag is None:
+            self.setCursor(Qt.PointingHandCursor if self._hit(e.position()) is not None else Qt.ArrowCursor)
+            return
+        t, v = self._from_px(e.position())
+        pts = self.points
+        i = self._drag
+        lo_t = pts[i - 1][0] + 1 if i > 0 else 20
+        hi_t = pts[i + 1][0] - 1 if i < len(pts) - 1 else 100
+        pts[i] = [max(lo_t, min(hi_t, t)), max(self.min_duty, v)]
+        self._changed()
+
+    def mouseReleaseEvent(self, _):
+        self._drag = None
+
+    def _changed(self):
+        self.points.sort()
+        self.update()
+        self.on_change([list(p) for p in self.points])
+
+
+# ================================================================== ventilatoren
+
+class FansTab(QWidget):
+    def __init__(self, app):
+        super().__init__()
+        self.app = app
+        self.cfg = app.cfg["fans"]
+        self._loading = False
+        v = QVBoxLayout(self)
+        v.setContentsMargins(6, 14, 6, 6)
+        top = QHBoxLayout()
+        self.status = QLabel()
+        self.status.setObjectName("muted")
+        top.addWidget(self.status, 1)
+        b = QPushButton("Alles terug naar BIOS")
+        b.setIcon(T.icon("refresh"))
+        b.clicked.connect(self._all_bios)
+        T.glow(b, radius=22, strength=120, corner=7)
+        top.addWidget(b)
+        v.addLayout(top)
+
+        split = QSplitter()
+        left = QFrame()
+        left.setObjectName("panel")
+        T.glow(left, radius=40, strength=190)
+        ll = QVBoxLayout(left)
+        ll.setContentsMargins(6, 6, 6, 6)
+        self.list = QTreeWidget()
+        self.list.setStyleSheet("QTreeWidget { border: none; background: transparent; }")
+        self.list.setHeaderLabels(["Ventilator", "Toerental", "Nu", "Modus"])
+        self.list.setIconSize(QSize(22, 22))
+        self.list.setRootIsDecorated(False)
+        hdr = self.list.header()
+        hdr.setSectionResizeMode(0, QHeaderView.Stretch)
+        for i, w in ((1, 90), (2, 60), (3, 80)):
+            hdr.setSectionResizeMode(i, QHeaderView.Fixed)
+            self.list.setColumnWidth(i, w)
+        self.list.currentItemChanged.connect(self._select)
+        ll.addWidget(self.list)
+        left.setMinimumWidth(430)
+        split.addWidget(left)
+
+        right = QFrame()
+        right.setObjectName("panel")
+        T.glow(right, radius=40, strength=190)
+        rv = QVBoxLayout(right)
+        rv.setContentsMargins(12, 12, 12, 12)
+        th = QHBoxLayout()
+        ic = QLabel()
+        ic.setPixmap(T.icon("fan").pixmap(QSize(40, 40)))
+        self.title = QLabel("Kies een ventilator")
+        self.title.setObjectName("title")
+        T.text_glow(self.title)
+        th.addWidget(ic)
+        th.addWidget(self.title, 1)
+        rv.addLayout(th)
+
+        sec = T.Section("Regeling", "fan")
+        f = QFormLayout(sec.body)
+        f.setContentsMargins(16, 10, 16, 12)
+        self.mode = QComboBox()
+        self.mode.addItems(["BIOS", "Vast %", "Curve"])
+        self.fixed = QSlider(Qt.Horizontal)
+        self.fixed.setRange(0, 100)
+        self.fixed_lbl = QLabel()
+        self.fixed_lbl.setObjectName("valueBox")
+        self.fixed_lbl.setFixedWidth(70)
+        fr = QHBoxLayout()
+        fr.addWidget(self.fixed, 1)
+        fr.addWidget(self.fixed_lbl)
+        self.fixed_row = QWidget()
+        self.fixed_row.setLayout(fr)
+        fr.setContentsMargins(0, 0, 0, 0)
+        self.sensor = QComboBox()
+        self.hyst = QSpinBox()
+        self.hyst.setRange(0, 10)
+        self.hyst.setSuffix(" °C")
+        presets = QHBoxLayout()
+        for name in hwcontrol.PRESETS:
+            pb = QPushButton(name)
+            pb.clicked.connect(lambda _=False, n=name: self._preset(n))
+            presets.addWidget(pb)
+        pw = QWidget()
+        pw.setLayout(presets)
+        presets.setContentsMargins(0, 0, 0, 0)
+        f.addRow("Modus", self.mode)
+        f.addRow("Vaste snelheid", self.fixed_row)
+        f.addRow("Temperatuurbron", self.sensor)
+        f.addRow("Hysterese", self.hyst)
+        f.addRow("Voorkeuze", pw)
+        rv.addWidget(sec)
+
+        sec2 = T.Section("Fancurve (sleep punten · klik = punt erbij · rechtsklik = weg)", "chart")
+        cv = QVBoxLayout(sec2.body)
+        cv.setContentsMargins(12, 8, 12, 12)
+        self.curve = CurveEditor(lambda pts: self._edit("points", pts))
+        cv.addWidget(self.curve)
+        rv.addWidget(sec2, 1)
+        self.info = T.InfoBox()
+        rv.addWidget(self.info)
+        split.addWidget(right)
+        split.setSizes([480, 900])
+        v.addWidget(split, 1)
+
+        self.mode.currentTextChanged.connect(lambda t: self._edit("mode", t))
+        self.fixed.valueChanged.connect(lambda x: (self.fixed_lbl.setText(f"{x}%"), self._edit("fixed", x)))
+        self.sensor.currentIndexChanged.connect(lambda i: self._edit("sensor", self.sensor.itemData(i) or ""))
+        self.hyst.valueChanged.connect(lambda x: self._edit("hysteresis", x))
+        self._ids = []
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.refresh)
+        self.timer.start(1000)
+
+    # ---------- helpers ----------
+    def _safe(self):
+        return not (self.cfg.get("advanced_unlocked") and self.cfg.get("no_safety"))
+
+    def _cid(self):
+        it = self.list.currentItem()
+        return it.data(0, Qt.UserRole) if it else None
+
+    def _all_bios(self):
+        for cid in self.app.hw.controls:
+            self.app.fans.chan_cfg(cid)["mode"] = "BIOS"
+        self.app.hw.restore_all(wait=False)
+        self.app.save_later()
+        self._select(self.list.currentItem())
+
+    def _preset(self, name):
+        if not self._cid():
+            return
+        c = self.app.fans.chan_cfg(self._cid())
+        c["points"] = [list(p) for p in hwcontrol.PRESETS[name]]
+        if c["mode"] == "BIOS":
+            c["mode"] = "Curve"
+        self._select(self.list.currentItem())
+        self.app.save_later()
+
+    def _edit(self, key, val):
+        if self._loading or not self._cid():
+            return
+        c = self.app.fans.chan_cfg(self._cid())
+        if key == "points" and self._safe():
+            val = [[t, max(hwcontrol.SAFE_MIN_DUTY, v)] for t, v in val]
+        c[key] = val
+        self._update_visibility(c["mode"])
+        self.app.save_later()
+
+    def _update_visibility(self, mode):
+        self.fixed_row.setEnabled(mode == "Vast %")
+        self.curve.setEnabled(mode == "Curve")
+        self.sensor.setEnabled(mode == "Curve")
+
+    def _fill_sensors(self, want):
+        self.sensor.blockSignals(True)
+        self.sensor.clear()
+        temps = [s for s in self.app.hw.sensors.values() if s.type == "Temperature" and s.value is not None]
+        if not temps:  # val terug op de webdata
+            temps = [s for s in self.app.sensors.sensors.values() if s.unit in ("°C", "C")]
+        for s in sorted(temps, key=lambda s: (s.hardware, s.name)):
+            self.sensor.addItem(f"{s.hardware}: {s.name}", s.id)
+        i = self.sensor.findData(want)
+        if i < 0 and want:
+            self.sensor.addItem(f"(niet gevonden) {want}", want)
+            i = self.sensor.count() - 1
+        self.sensor.setCurrentIndex(max(0, i))
+        self.sensor.blockSignals(False)
+        if not want and self.sensor.count():
+            self._edit("sensor", self.sensor.currentData())
+
+    def _select(self, item, _prev=None):
+        if not item:
+            return
+        cid = item.data(0, Qt.UserRole)
+        ctrl = self.app.hw.controls.get(cid)
+        c = self.app.fans.chan_cfg(cid)
+        if not c["sensor"]:
+            # logische standaardbron: GPU-fan → GPU-temp, rest → CPU-temp
+            want = "GPU Core" if ctrl and "gpu" in ctrl.hw_type.lower() else ""
+            for s in self.app.hw.sensors.values():
+                if s.type == "Temperature" and ((want and s.name == want and s.hardware == ctrl.hardware)
+                                                 or (not want and s.hw_type == "Cpu" and
+                                                     s.name in ("Core (Tctl/Tdie)", "CPU Package", "Core Average"))):
+                    c["sensor"] = s.id
+                    break
+        self._loading = True
+        self.title.setText(ctrl.label if ctrl else cid)
+        self.mode.setCurrentText(c["mode"])
+        lo = 0 if not self._safe() else hwcontrol.SAFE_MIN_DUTY
+        self.fixed.setMinimum(lo)
+        self.fixed.setValue(int(c["fixed"]))
+        self.fixed_lbl.setText(f"{int(c['fixed'])}%")
+        self.hyst.setValue(int(c["hysteresis"]))
+        self.curve.min_duty = lo
+        self.curve.emergency = 100 if not self._safe() else hwcontrol.EMERGENCY_TEMP
+        self.curve.set_points(c["points"])
+        self._fill_sensors(c["sensor"])
+        self._update_visibility(c["mode"])
+        if self._safe():
+            self.info.setText(f"Veilige modus: fans minimaal {hwcontrol.SAFE_MIN_DUTY}%, boven "
+                              f"{hwcontrol.EMERGENCY_TEMP} °C altijd 100%, en 100% als de sensor wegvalt. "
+                              "Bij afsluiten gaan alle fans terug naar de BIOS-regeling.")
+        else:
+            self.info.setText("⚠ Veiligheden UIT (geavanceerd): 0% en geen noodstand mogelijk.")
+        self._loading = False
+
+    def refresh(self):
+        hw = self.app.hw
+        if not hw.ok:
+            self.status.setText("Fan-besturing: " + hw.status)
+            return
+        self.status.setText(f"{len(hw.controls)} regelbare kanalen gevonden")
+        ids = sorted(hw.controls, key=lambda k: (hw.controls[k].hardware, hw.controls[k].name))
+        if ids != self._ids:
+            self._ids = ids
+            cur = self._cid()
+            self.list.clear()
+            for cid in ids:
+                ctrl = hw.controls[cid]
+                it = QTreeWidgetItem(self.list, [ctrl.label, "", "", ""])
+                it.setIcon(0, T.icon("gpu" if "gpu" in ctrl.hw_type.lower() else "fan"))
+                it.setData(0, Qt.UserRole, cid)
+            for i in range(self.list.topLevelItemCount()):
+                if self.list.topLevelItem(i).data(0, Qt.UserRole) == cur or (cur is None and i == 0):
+                    self.list.setCurrentItem(self.list.topLevelItem(i))
+                    break
+        for i in range(self.list.topLevelItemCount()):
+            it = self.list.topLevelItem(i)
+            ctrl = hw.controls.get(it.data(0, Qt.UserRole))
+            if not ctrl:
+                continue
+            it.setText(1, f"{ctrl.rpm:.0f} rpm" if ctrl.rpm is not None else "—")
+            it.setText(2, f"{ctrl.value:.0f}%" if ctrl.value is not None else "—")
+            it.setText(3, self.app.fans.chan_cfg(ctrl.id)["mode"])
+        cid = self._cid()
+        if cid:
+            st = self.app.fans.state.get(cid, {})
+            self.curve.cur_temp = st.get("temp")
+            self.curve.cur_duty = st.get("target")
+            self.curve.update()
+
+
+# ================================================================== overklokken
+
+class ConfirmDialog(QDialog):
+    """'Instellingen behouden?' — zonder klik binnen x s wordt alles teruggezet."""
+
+    def __init__(self, parent, seconds=15):
+        super().__init__(parent)
+        self.setWindowTitle("Instellingen behouden?")
+        self.left = seconds
+        v = QVBoxLayout(self)
+        self.lbl = QLabel()
+        self.lbl.setWordWrap(True)
+        v.addWidget(self.lbl)
+        bb = QDialogButtonBox()
+        self.keep = bb.addButton("Behouden", QDialogButtonBox.AcceptRole)
+        bb.addButton("Terugzetten", QDialogButtonBox.RejectRole)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        v.addWidget(bb)
+        self.t = QTimer(self)
+        self.t.timeout.connect(self._tick)
+        self.t.start(1000)
+        self._tick(first=True)
+
+    def _tick(self, first=False):
+        if not first:
+            self.left -= 1
+        if self.left <= 0:
+            self.reject()
+            return
+        self.lbl.setText(f"Draait je pc stabiel? Klik op <b>Behouden</b>.<br>Anders wordt alles over "
+                         f"<b>{self.left} s</b> automatisch teruggezet.")
+
+
+class TuningTab(QWidget):
+    def __init__(self, app):
+        super().__init__()
+        self.app = app
+        self.gpu = app.gpu
+        v = QVBoxLayout(self)
+        v.setContentsMargins(6, 14, 6, 6)
+        self.banner = QLabel()
+        self.banner.setWordWrap(True)
+        v.addWidget(self.banner)
+        row = QHBoxLayout()
+
+        # ---- GPU ----
+        gp = QFrame()
+        gp.setObjectName("panel")
+        T.glow(gp, radius=40, strength=190)
+        gl = QVBoxLayout(gp)
+        gl.setContentsMargins(12, 12, 12, 12)
+        h = QHBoxLayout()
+        ic = QLabel()
+        ic.setPixmap(T.icon("gpu").pixmap(QSize(40, 40)))
+        self.gpu_title = QLabel("Videokaart")
+        self.gpu_title.setObjectName("title")
+        T.text_glow(self.gpu_title)
+        h.addWidget(ic)
+        h.addWidget(self.gpu_title, 1)
+        gl.addLayout(h)
+        sec = T.Section("NVIDIA (via de officiële driver-bibliotheek)", "sparkle")
+        g = QGridLayout(sec.body)
+        g.setContentsMargins(16, 10, 16, 12)
+        self.pw = self._slider_row(g, 0, "Vermogenslimiet", "W")
+        self.co = self._slider_row(g, 1, "Core-klok offset", "MHz")
+        self.mo = self._slider_row(g, 2, "Geheugenklok offset", "MHz")
+        bl = QHBoxLayout()
+        self.gpu_apply = QPushButton("Toepassen (15 s test)")
+        self.gpu_apply.setIcon(T.icon("check"))
+        self.gpu_apply.clicked.connect(self._apply_gpu)
+        self.gpu_reset = QPushButton("Standaard")
+        self.gpu_reset.setIcon(T.icon("refresh"))
+        self.gpu_reset.clicked.connect(self._reset_gpu)
+        bl.addWidget(self.gpu_apply)
+        bl.addWidget(self.gpu_reset)
+        g.addLayout(bl, 3, 0, 1, 3)
+        gl.addWidget(sec)
+        self.gpu_live = QLabel()
+        self.gpu_live.setObjectName("muted")
+        gl.addWidget(self.gpu_live)
+        self.gpu_info = T.InfoBox()
+        gl.addWidget(self.gpu_info)
+        gl.addStretch()
+        row.addWidget(gp, 1)
+
+        # ---- CPU / RAM ----
+        cp = QFrame()
+        cp.setObjectName("panel")
+        T.glow(cp, radius=40, strength=190)
+        cl = QVBoxLayout(cp)
+        cl.setContentsMargins(12, 12, 12, 12)
+        h = QHBoxLayout()
+        ic = QLabel()
+        ic.setPixmap(T.icon("chip").pixmap(QSize(40, 40)))
+        t = QLabel("Processor & geheugen")
+        t.setObjectName("title")
+        T.text_glow(t)
+        h.addWidget(ic)
+        h.addWidget(t, 1)
+        cl.addLayout(h)
+        sec2 = T.Section("Windows-energiebeheer (veilig, direct terug te zetten)", "sparkle")
+        f = QFormLayout(sec2.body)
+        f.setContentsMargins(16, 10, 16, 12)
+        self.boost = QComboBox()
+        for k, name in tuning.BOOST_MODES.items():
+            self.boost.addItem(name, k)
+        self.pmax = QSpinBox()
+        self.pmax.setRange(50, 100)
+        self.pmax.setSuffix(" %")
+        self.pmin = QSpinBox()
+        self.pmin.setRange(0, 100)
+        self.pmin.setSuffix(" %")
+        b = QPushButton("Toepassen")
+        b.setIcon(T.icon("check"))
+        b.clicked.connect(self._apply_cpu)
+        f.addRow("Boost-modus", self.boost)
+        f.addRow("Max. processorstatus", self.pmax)
+        f.addRow("Min. processorstatus", self.pmin)
+        f.addRow("", b)
+        cl.addWidget(sec2)
+        self.cpu_info = T.InfoBox()
+        self.cpu_info.setText(
+            "Echte CPU-overklok (PBO, Curve Optimizer, spanning) en geheugen (EXPO, timings) "
+            "stel je in de BIOS in: Windows-programma's kunnen dat op AM5 niet veilig. "
+            "Tip: je geheugen draait op 4800 MT/s; zet EXPO aan in de BIOS voor 6000 MT/s.")
+        cl.addWidget(self.cpu_info)
+        self.cpu_live = QLabel()
+        self.cpu_live.setObjectName("muted")
+        self.cpu_live.setWordWrap(True)
+        cl.addWidget(self.cpu_live)
+        cl.addStretch()
+        row.addWidget(cp, 1)
+        v.addLayout(row, 1)
+        self.log = QLabel()
+        self.log.setWordWrap(True)
+        v.addWidget(self.log)
+        QTimer.singleShot(500, self.load)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.live)
+        self.timer.start(1500)
+
+    def _slider_row(self, g, r, label, unit):
+        sl = QSlider(Qt.Horizontal)
+        sl.unit = unit
+        val = QLabel()
+        val.setObjectName("valueBox")
+        val.setFixedWidth(90)
+        val.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        sl.valueChanged.connect(lambda x: val.setText(f"{x:+d} {unit}" if unit == "MHz" else f"{x} {unit}"))
+        g.addWidget(QLabel(label), r, 0)
+        g.addWidget(sl, r, 1)
+        g.addWidget(val, r, 2)
+        sl.lbl = val
+        return sl
+
+    @staticmethod
+    def _show(sl):
+        x = sl.value()
+        sl.lbl.setText(f"{x:+d} {sl.unit}" if sl.unit == "MHz" else f"{x} {sl.unit}")
+
+    def advanced(self):
+        return self.app.cfg["fans"].get("advanced_unlocked", False)
+
+    def load(self):
+        adv = self.advanced()
+        self.banner.setText("<span style='color:#FF8A1E'>⚠ Geavanceerde grenzen actief</span>" if adv else
+                            "Veilige grenzen: alleen waarden binnen de marges van de driver en kleine offsets.")
+        if not self.gpu.ok:
+            self.gpu_info.setText("GPU-afstemming niet beschikbaar: " + self.gpu.status)
+            for w in (self.pw, self.co, self.mo, self.gpu_apply, self.gpu_reset):
+                w.setEnabled(False)
+        else:
+            d = self.gpu.info(0)
+            self.gpu_title.setText(d["name"])
+            if d["power_min"] and d["power_max"]:
+                lo = d["power_min"] if adv else max(d["power_min"], (d["power_default"] or d["power_max"]) *
+                                                     tuning.SAFE_POWER_MIN_FRAC)
+                self.pw.setRange(int(lo), int(d["power_max"]))
+                self.pw.setValue(int(d["power_now"] or d["power_default"] or d["power_max"]))
+            else:
+                self.pw.setEnabled(False)
+            for sl, rng_key, off_key, safe in ((self.co, "core_range", "core_offset", tuning.SAFE_CORE),
+                                               (self.mo, "mem_range", "mem_offset", tuning.SAFE_MEM)):
+                rng = d.get(rng_key)
+                if d.get(off_key) is None:
+                    sl.setEnabled(False)
+                    continue
+                lo, hi = rng if (rng and adv) else safe
+                if rng and not adv:
+                    lo, hi = max(lo, rng[0]), min(hi, rng[1])
+                sl.setRange(int(lo), int(hi))
+                sl.setValue(int(d[off_key]))
+            for sl in (self.pw, self.co, self.mo):
+                self._show(sl)
+            notes = [f"Driver {d['driver']}. Vermogen: {d['power_min'] or '?'}–{d['power_max'] or '?'} W "
+                     f"(standaard {d['power_default'] or '?'} W)."]
+            if d.get("core_offset") is None:
+                notes.append("Klok-offsets worden door deze kaart/driver niet via NVML aangeboden.")
+            notes.append("Na een herstart van Windows staat alles weer op standaard.")
+            self.gpu_info.setText(" ".join(notes))
+        cp = tuning.cpu_power_get()
+        if cp:
+            i = self.boost.findData(cp.get("boost", 2))
+            self.boost.setCurrentIndex(max(0, i))
+            self.pmax.setValue(cp.get("max", 100))
+            self.pmin.setValue(cp.get("min", 5))
+            self.pmin.setMaximum(100 if adv else 100)
+            self.pmax.setMinimum(5 if adv else 50)
+
+    def live(self):
+        if self.gpu.ok and self.isVisible():
+            d = self.gpu.info(0)
+            self.gpu_live.setText(f"Nu: {d['temp']} °C · core {d['core_clock']} MHz · geheugen {d['mem_clock']} MHz · "
+                                  f"{d['power_draw']:.0f} W van {d['power_now'] or 0:.0f} W · fan {d['fan_speed']}%")
+        if self.isVisible():
+            cl = [s for s in self.app.hw.sensors.values() if s.hw_type == "Cpu" and s.type in ("Clock", "Temperature",
+                                                                                           "Power")]
+            pick = [s for s in cl if s.name in ("Core (Tctl/Tdie)", "Cores (Average)", "Package", "CPU Package")]
+            self.cpu_live.setText("Nu: " + " · ".join(f"{s.name} {s.value:.0f}" for s in pick if s.value is not None))
+
+    def _apply_gpu(self):
+        d = self.gpu.info(0)
+        before = (d["power_now"], d["core_offset"], d["mem_offset"])
+        msgs = []
+        if self.pw.isEnabled():
+            msgs.append(self.gpu.set_power(0, self.pw.value())[1])
+        if self.co.isEnabled() and self.co.value() != (d["core_offset"] or 0):
+            msgs.append(self.gpu.set_core_offset(0, self.co.value())[1])
+        if self.mo.isEnabled() and self.mo.value() != (d["mem_offset"] or 0):
+            msgs.append(self.gpu.set_mem_offset(0, self.mo.value())[1])
+        self.log.setText(" · ".join(msgs))
+        print("[oc] " + " · ".join(msgs))
+        if ConfirmDialog(self).exec() == QDialog.Accepted:
+            self.app.oc_applied = True
+        else:
+            p, c, m = before
+            if p:
+                self.gpu.set_power(0, p)
+            if c is not None:
+                self.gpu.set_core_offset(0, c)
+            if m is not None:
+                self.gpu.set_mem_offset(0, m)
+            self.log.setText("Teruggezet naar de vorige waarden.")
+            print("[oc] teruggezet")
+        self.load()
+
+    def _reset_gpu(self):
+        msg = self.gpu.reset(0)
+        self.log.setText(msg)
+        self.load()
+
+    def _apply_cpu(self):
+        msg = tuning.cpu_power_set(self.boost.currentData(), self.pmax.value(), self.pmin.value())
+        self.log.setText("CPU: " + msg)
+
+
+# ================================================================== geavanceerd
+
+class AdvancedTab(QWidget):
+    def __init__(self, app):
+        super().__init__()
+        self.app = app
+        self.cfg = app.cfg["fans"]
+        v = QVBoxLayout(self)
+        v.setContentsMargins(6, 14, 6, 6)
+        warn = QFrame()
+        warn.setStyleSheet(f"QFrame {{ background:#2A0B0B; border:1px solid {WARN}; border-radius:10px; }}"
+                           "QLabel { border:none; background:transparent; }")
+        T.glow(warn, WARN, radius=30, strength=170, corner=10)
+        wl = QHBoxLayout(warn)
+        ic = QLabel("⚠")
+        ic.setStyleSheet(f"font-size: 30pt; color:{WARN};")
+        txt = QLabel("<b>Let op: geavanceerde instellingen kunnen je pc instabiel maken of hardware "
+                     "beschadigen</b> (oververhitting door stilstaande fans, te hoge klokken). "
+                     "Gebruik dit alleen als je weet wat je doet. Alles gaat op eigen risico.")
+        txt.setWordWrap(True)
+        wl.addWidget(ic)
+        wl.addWidget(txt, 1)
+        v.addWidget(warn)
+
+        opts = QHBoxLayout()
+        self.unlock = QCheckBox("Ik begrijp de risico's — geavanceerd ontgrendelen")
+        self.unlock.setChecked(self.cfg.get("advanced_unlocked", False))
+        self.unlock.toggled.connect(self._unlock)
+        self.nosafe = QCheckBox("Fan-veiligheden uit (0% toegestaan, geen noodstand)")
+        self.nosafe.setChecked(self.cfg.get("no_safety", False))
+        self.nosafe.toggled.connect(lambda b: self._set("no_safety", b))
+        exp = QPushButton("Volledig hardwarerapport opslaan")
+        exp.setIcon(T.icon("screen"))
+        exp.clicked.connect(self._export)
+        opts.addWidget(self.unlock)
+        opts.addWidget(self.nosafe)
+        opts.addStretch()
+        opts.addWidget(exp)
+        v.addLayout(opts)
+
+        split = QSplitter()
+        p1 = QFrame()
+        p1.setObjectName("panel")
+        T.glow(p1, radius=40, strength=190)
+        l1 = QVBoxLayout(p1)
+        l1.setContentsMargins(6, 6, 6, 6)
+        self.tree = QTreeWidget()
+        self.tree.setStyleSheet("QTreeWidget { border: none; background: transparent; }")
+        self.tree.setHeaderLabels(["Hardware / sensor", "Type", "Waarde", "Min", "Max"])
+        self.tree.header().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.tree.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.tree.currentItemChanged.connect(self._sel)
+        l1.addWidget(self.tree)
+        split.addWidget(p1)
+
+        p2 = QFrame()
+        p2.setObjectName("panel")
+        T.glow(p2, radius=40, strength=190)
+        l2 = QVBoxLayout(p2)
+        l2.setContentsMargins(12, 12, 12, 12)
+        sec = T.Section("Handmatige besturing (kanaal kiezen in de lijst)", "gear")
+        g = QFormLayout(sec.body)
+        g.setContentsMargins(16, 10, 16, 12)
+        self.ctrl_name = QLabel("—")
+        self.ctrl_slider = QSlider(Qt.Horizontal)
+        self.ctrl_slider.setRange(0, 100)
+        self.ctrl_val = QLabel()
+        self.ctrl_val.setObjectName("valueBox")
+        self.ctrl_slider.valueChanged.connect(lambda x: self.ctrl_val.setText(f"{x}%"))
+        r = QHBoxLayout()
+        r.addWidget(self.ctrl_slider, 1)
+        r.addWidget(self.ctrl_val)
+        rw = QWidget()
+        rw.setLayout(r)
+        r.setContentsMargins(0, 0, 0, 0)
+        bb = QHBoxLayout()
+        self.ctrl_set = QPushButton("Zet")
+        self.ctrl_set.clicked.connect(self._ctrl_set)
+        self.ctrl_def = QPushButton("Terug naar BIOS")
+        self.ctrl_def.clicked.connect(self._ctrl_def)
+        bb.addWidget(self.ctrl_set)
+        bb.addWidget(self.ctrl_def)
+        bw = QWidget()
+        bw.setLayout(bb)
+        bb.setContentsMargins(0, 0, 0, 0)
+        g.addRow("Kanaal", self.ctrl_name)
+        g.addRow("Waarde", rw)
+        g.addRow("", bw)
+        l2.addWidget(sec)
+
+        sec2 = T.Section("Videokaart: vaste klokken (NVML)", "gpu")
+        g2 = QFormLayout(sec2.body)
+        g2.setContentsMargins(16, 10, 16, 12)
+        self.lck_lo = QSpinBox()
+        self.lck_lo.setRange(0, 4000)
+        self.lck_lo.setSuffix(" MHz")
+        self.lck_hi = QSpinBox()
+        self.lck_hi.setRange(0, 4000)
+        self.lck_hi.setSuffix(" MHz")
+        self.lck_btn = QPushButton("Vastzetten (15 s test)")
+        self.lck_btn.clicked.connect(self._lock)
+        g2.addRow("Minimaal", self.lck_lo)
+        g2.addRow("Maximaal", self.lck_hi)
+        g2.addRow("", self.lck_btn)
+        l2.addWidget(sec2)
+        self.note = T.InfoBox()
+        l2.addWidget(self.note)
+        l2.addStretch()
+        split.addWidget(p2)
+        split.setSizes([900, 520])
+        v.addWidget(split, 1)
+        self._sig = None
+        self._items = {}
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.refresh)
+        self.timer.start(1500)
+        self._apply_lock_state()
+        if app.gpu.ok:
+            d = app.gpu.info(0)
+            if d.get("core_max"):
+                self.lck_hi.setValue(int(d["core_max"]))
+                self.lck_lo.setValue(min(int(d["core_max"]), 210))
+
+    def _set(self, k, val):
+        self.cfg[k] = val
+        self.app.save_later()
+
+    def _unlock(self, on):
+        if on:
+            r = QMessageBox.warning(self, "Geavanceerd ontgrendelen",
+                                    "Hiermee vervallen de veilige grenzen voor fans en overklokken.\n\n"
+                                    "Verkeerde instellingen kunnen oververhitting, instabiliteit of schade "
+                                    "veroorzaken. Doorgaan?", QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if r != QMessageBox.Yes:
+                self.unlock.blockSignals(True)
+                self.unlock.setChecked(False)
+                self.unlock.blockSignals(False)
+                return
+        self._set("advanced_unlocked", on)
+        if not on:
+            self.nosafe.setChecked(False)
+        self._apply_lock_state()
+        self.app.win.tuning_tab.load()
+
+    def _apply_lock_state(self):
+        on = self.cfg.get("advanced_unlocked", False)
+        for w in (self.nosafe, self.ctrl_slider, self.ctrl_set, self.ctrl_def, self.lck_lo, self.lck_hi,
+                  self.lck_btn):
+            w.setEnabled(on)
+        self.note.setText("" if on else "Vink 'Ik begrijp de risico's' aan om de besturing hier te gebruiken. "
+                                        "Bekijken kan altijd.")
+
+    def refresh(self):
+        hw = self.app.hw
+        if not hw.ok:
+            self.note.setText("Hardwarebibliotheek: " + hw.status)
+            return
+        sig = tuple(sorted(hw.sensors))
+        if sig != self._sig:
+            self._sig = sig
+            self.tree.clear()
+            self._items = {}
+            nodes = {}
+            for name, htype, hid, _subs in hw.hardware:
+                n = QTreeWidgetItem(self.tree, [name, htype, "", "", ""])
+                f = n.font(0)
+                f.setBold(True)
+                n.setFont(0, f)
+                n.setIcon(0, T.icon({"Motherboard": "chip", "SuperIO": "chip", "Cpu": "chip",
+                                     "GpuNvidia": "gpu", "GpuAmd": "gpu", "Memory": "ram",
+                                     "Storage": "leds"}.get(htype, "monitor")))
+                nodes[name.split(" › ")[-1]] = n
+            groups = {}
+            for s in sorted(hw.sensors.values(), key=lambda s: (s.hardware, s.type, s.index)):
+                parent = nodes.get(s.hardware)
+                if parent is None:
+                    continue
+                gk = (s.hardware, s.type)
+                gn = groups.get(gk)
+                if gn is None:
+                    gn = groups[gk] = QTreeWidgetItem(parent, [s.type, "", "", "", ""])
+                it = QTreeWidgetItem(gn, [s.name, s.type, "", "", ""])
+                it.setData(0, Qt.UserRole, s.id)
+                if s.control:
+                    it.setIcon(0, T.icon("fan"))
+                self._items[s.id] = it
+        for sid, it in self._items.items():
+            s = hw.sensors.get(sid)
+            if s:
+                for col, val in ((2, s.value), (3, s.min), (4, s.max)):
+                    it.setText(col, "" if val is None else f"{val:.2f}".rstrip("0").rstrip("."))
+
+    def _sel(self, item, _prev=None):
+        sid = item.data(0, Qt.UserRole) if item else None
+        ctrl = self.app.hw.controls.get(sid) if sid else None
+        self._ctrl = ctrl
+        self.ctrl_name.setText(ctrl.label if ctrl else "— (geen regelbaar kanaal)")
+        if ctrl:
+            self.ctrl_slider.setRange(int(ctrl.min), int(ctrl.max))
+            self.ctrl_slider.setValue(int(ctrl.value or 50))
+
+    def _ctrl_set(self):
+        if getattr(self, "_ctrl", None):
+            # handmatig wint van de curve: kanaal op 'Vast %'
+            c = self.app.fans.chan_cfg(self._ctrl.id)
+            c["mode"] = "Vast %"
+            c["fixed"] = self.ctrl_slider.value()
+            self.app.hw.set_control(self._ctrl.id, self.ctrl_slider.value())
+            self.app.save_later()
+
+    def _ctrl_def(self):
+        if getattr(self, "_ctrl", None):
+            self.app.fans.chan_cfg(self._ctrl.id)["mode"] = "BIOS"
+            self.app.hw.set_default(self._ctrl.id)
+            self.app.save_later()
+
+    def _lock(self):
+        g = self.app.gpu
+        if not g.ok:
+            return
+        ok, msg = g.lock_clocks(0, self.lck_lo.value(), self.lck_hi.value())
+        self.note.setText(msg)
+        if ok and ConfirmDialog(self).exec() != QDialog.Accepted:
+            g._set("reset", g.nv.nvmlDeviceResetGpuLockedClocks, g.handles[0])
+            self.note.setText("Vaste klokken teruggezet.")
+
+    def _export(self):
+        hw = self.app.hw
+        rep = {"tijd": time.strftime("%Y-%m-%d %H:%M:%S"),
+               "hardware": [{"naam": n, "type": t, "id": i, "sub": s} for n, t, i, s in hw.hardware],
+               "sensoren": [{k: getattr(s, k) for k in s.__slots__} for s in hw.sensors.values()],
+               "regelbaar": [{"id": c.id, "naam": c.label, "min": c.min, "max": c.max} for c in hw.controls.values()],
+               "rgb": [{"naam": d.name, "type": d.type, "leds": d.n_leds, "modi": d.mode_names,
+                        "zones": [z[:6] for z in d.zones]} for d in self.app.rgb.devices]}
+        if self.app.gpu.ok:
+            rep["gpu"] = self.app.gpu.info(0)
+        path = os.path.join(config.BASE_DIR, "hardware_rapport.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(rep, f, indent=2, ensure_ascii=False, default=str)
+        self.note.setText(f"Opgeslagen: {path}")

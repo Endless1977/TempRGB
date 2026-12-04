@@ -30,6 +30,21 @@ maar alles wat OpenRGB en LibreHardwareMonitor kennen werkt ook.
 - FPS, frametijd en 1% low van het spel op de voorgrond (via Intel PresentMon)
 - Eigen labels, volgorde slepen, hoek/scherm/lettertype/kleuren, oranje/rood bij warm/heet
 
+**Ventilatoren** (tab Ventilatoren)
+- Alle regelbare fans van moederbord (Super-I/O) en videokaart, via LibreHardwareMonitorLib
+- Per fan: BIOS, vast %, of een sleepbare fancurve op elke temperatuursensor; voorkeuzes Stil/Normaal/Prestatie/Max
+- Veilig: minimaal 25 %, boven 90 °C altijd 100 %, 100 % als de sensor wegvalt, bij afsluiten terug naar BIOS
+
+**Overklokken** (tab Overklokken)
+- NVIDIA via NVML: vermogenslimiet (binnen driver-grenzen), core- en geheugen-offset; elke wijziging met 15 s-test
+- CPU via Windows-energiebeheer: boost-modus, min/max processorstatus
+- PBO / Curve Optimizer / EXPO: alleen in de BIOS (wordt uitgelegd, niet aangestuurd)
+
+**Geavanceerd** (met waarschuwing en ontgrendel-vinkje)
+- Volledige hardwareboom met álle sensoren (incl. spanningen) en min/max
+- Handmatige besturing van elk regelkanaal, fan-veiligheden uitschakelbaar, volledige NVML-bereiken, vaste GPU-klokken
+- Volledig hardwarerapport als JSON
+
 ## Installeren
 
 1. Python 3.12+ (in PATH)

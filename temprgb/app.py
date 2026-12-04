@@ -16,6 +16,9 @@ from PySide6.QtWidgets import (
 
 from . import config, hwscan
 from . import theme as T
+from .hwcontrol import FanEngine, LhmBackend
+from .tuning import GpuTuner
+from .tabs import AdvancedTab, FansTab, TuningTab
 from .fps import FpsMonitor
 from .overlay import Overlay
 from .rgb import DEFAULT_STOPS, EFFECTS, STOP_NAMES, ZONE_EFFECTS, RgbEngine, temp_color
@@ -234,6 +237,12 @@ class MainWindow(QMainWindow):
         tabs.addTab(self._build_scan_tab(), T.icon("home"), "HW-Scan")
         tabs.addTab(self._build_overlay_tab(), T.icon("chart"), "Overlay")
         tabs.addTab(self._build_rgb_tab(), T.icon("rainbow"), "RGB")
+        self.fans_tab = FansTab(app)
+        tabs.addTab(self.fans_tab, T.icon("fan"), "Ventilatoren")
+        self.tuning_tab = TuningTab(app)
+        tabs.addTab(self.tuning_tab, T.icon("flame"), "Overklokken")
+        self.adv_tab = AdvancedTab(app)
+        tabs.addTab(self.adv_tab, T.icon("chip_hw", "#FF6B5A"), "Geavanceerd")
         corner = QWidget()
         ch = QHBoxLayout(corner)
         ch.setContentsMargins(0, 0, 4, 4)
@@ -989,6 +998,12 @@ class TempRGBApp(QObject):
         self._start_fps(hwscan.find_tool("presentmon", self.cfg["paths"].get("presentmon_exe", "")))
         self.rgb = RgbEngine(self.cfg["rgb"], self.sensors.get)
         self.rgb.start()
+        self.hw = LhmBackend()
+        self.hw.start()
+        self.fans = FanEngine(self.hw, self.cfg["fans"], self.sensors.get)
+        self.fans.start()
+        self.gpu = GpuTuner()
+        print(f"[gpu] {self.gpu.status}")
         self.overlay = Overlay(self.cfg["overlay"], self.overlay_rows)
         self.win = MainWindow(self)
         self.tray = None
@@ -1189,6 +1204,10 @@ class TempRGBApp(QObject):
 
     def quit(self):
         config.save(self.cfg)
+        self.fans.stop()
+        self.hw.stop()          # alle fans terug naar BIOS-regeling
+        if self.gpu.ok and getattr(self, "oc_applied", False):
+            print("[oc] terug naar standaard bij afsluiten: " + self.gpu.reset(0))
         self.sensors.stop()
         if self.fps:
             self.fps.stop()

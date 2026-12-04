@@ -6,7 +6,7 @@ from PySide6.QtCore import Qt, QPointF, QRectF, QSize
 from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QIcon, QLinearGradient, QPainter,
                            QPainterPath, QPen, QPixmap, QPolygonF, QRadialGradient)
 from PySide6.QtWidgets import (QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QLabel,
-                               QVBoxLayout, QWidget)
+                               QSizePolicy, QVBoxLayout, QWidget)
 
 ACCENT = "#1E9BFF"
 ACCENT_LIGHT = "#5CC4FF"
@@ -558,6 +558,7 @@ class Section(QFrame):
         v.setSpacing(0)
         head = QFrame()
         head.setObjectName("sectionHead")
+        head.setSizePolicy(head.sizePolicy().horizontalPolicy(), QSizePolicy.Fixed)
         hl = QHBoxLayout(head)
         hl.setContentsMargins(12, 8, 12, 8)
         ic = QLabel()
@@ -571,7 +572,7 @@ class Section(QFrame):
         hl.addWidget(tl, 1)
         v.addWidget(head)
         self.body = QWidget()
-        v.addWidget(self.body)
+        v.addWidget(self.body, 1)
 
 
 class InfoBox(QFrame):

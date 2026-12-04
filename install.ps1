@@ -34,6 +34,10 @@ if ($LASTEXITCODE -ne 0) {
     & python -m pip install --no-cache-dir "PySide6-Essentials~=6.8.0"
     & python -c "import PySide6, PySide6.QtCore, PySide6.QtWidgets; print('OK  PySide6', PySide6.__version__)"
 }
+Step "Test: hardwarebibliotheken"
+& python -c "import pythonnet, clr_loader; print('OK  pythonnet')"
+& python -c "import pynvml; print('OK  nvidia-ml-py')"
+& python -c "import PySide6.QtCore"
 if ($LASTEXITCODE -eq 0) {
     Write-Host ""
     Write-Host "Klaar. Start TempRGB met start.bat." -ForegroundColor Green
