@@ -1106,7 +1106,12 @@ class TempRGBApp(QObject):
 
     def _scan_done(self, res, relink):
         self._scanning = False
+        self._last_scan = res
         self.restart_hw_if_needed()
+        try:
+            self.win.tuning_tab.load()
+        except Exception as e:
+            print(f"[oc] {e}")
         self._last_scan = res
         tools = res.get("tools") or {}
         if tools.get("openrgb"):

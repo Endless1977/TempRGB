@@ -524,10 +524,9 @@ class TuningTab(QWidget):
         f.addRow("", b)
         cl.addWidget(sec2)
         self.cpu_info = T.InfoBox()
-        self.cpu_info.setText(
-            "Echte CPU-overklok (PBO, Curve Optimizer, spanning) en geheugen (EXPO, timings) "
-            "stel je in de BIOS in: Windows-programma's kunnen dat op AM5 niet veilig. "
-            "Tip: je geheugen draait op 4800 MT/s; zet EXPO aan in de BIOS voor 6000 MT/s.")
+        self._cpu_info_base = ("Echte CPU-overklok (PBO, Curve Optimizer, spanning) en geheugen (EXPO/XMP, "
+                               "timings) stel je in de BIOS in: Windows-programma's kunnen dat niet veilig.")
+        self.cpu_info.setText(self._cpu_info_base)
         cl.addWidget(self.cpu_info)
         self.cpu_live = QLabel()
         self.cpu_live.setObjectName("muted")
@@ -603,6 +602,10 @@ class TuningTab(QWidget):
                 notes.append("Klok-offsets worden door deze kaart/driver niet via NVML aangeboden.")
             notes.append("Na een herstart van Windows staat alles weer op standaard.")
             self.gpu_info.setText(" ".join(notes))
+        from . import hwscan
+        scan = getattr(self.app, "_last_scan", None) or {}
+        note = hwscan.ram_speed_note((scan.get("hw") or {}).get("ram", []))
+        self.cpu_info.setText(self._cpu_info_base + (" Tip: " + note if note else ""))
         cp = tuning.cpu_power_get()
         if cp:
             i = self.boost.findData(cp.get("boost", 2))

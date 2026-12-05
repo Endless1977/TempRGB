@@ -651,7 +651,7 @@ class GradientBar(QWidget):
         super().__init__(parent)
         self.color_fn = color_fn
         self.stops = []
-        self.setMinimumHeight(48)
+        self.setFixedHeight(50)
 
     def set_stops(self, stops):
         self.stops = [list(s) for s in stops]
