@@ -1,0 +1,19 @@
+## TempRGB – standalone
+
+RGB-besturing, temperatuur/FPS-overlay, fancurves en overklokken in één programma. Geen Python, LibreHardwareMonitor of OpenRGB los nodig.
+
+**Installeren**
+1. Download `TempRGB-portable.zip` hieronder en pak hem uit.
+2. Start `TempRGB.exe` en klik "Ja" bij de vraag om beheerdersrechten.
+3. Bij de eerste start vraagt TempRGB of hij de PawnIO-driver mag installeren: klik "Ja" en start TempRGB daarna één keer opnieuw.
+
+**Wat erin zit**
+- RGB per apparaat en per zone (fans), 11 effecten, temperatuurkleuren
+- Overlay met sensoren (GPU hotspot, VRAM, CPU, RAM …), FPS, frametijd en 1% low
+- Fancurves voor moederbord en videokaart, met veilige grenzen
+- Overklokken: NVIDIA via NVML (met een test van 15 seconden), CPU via Windows-energiebeheer
+- Tabblad Geavanceerd, met waarschuwing
+
+**Let op:** overklokken en de geavanceerde instellingen zijn op eigen risico. Werkt iets niet? Dan staat `temprgb.log` naast `TempRGB.exe`.
+
+Ingebouwde onderdelen en licenties: zie `LICENTIES.txt` (LibreHardwareMonitorLib MPL-2.0, OpenRGB GPL-2.0 – broncode op codeberg.org/OpenRGB, PresentMon MIT, PawnIO, Qt/PySide6 LGPL-3.0).
