@@ -44,6 +44,7 @@ DEFAULTS = {
         "sync_all": False,
         "fps": 20,
         "devices": {},
+        "hold_static": True,                  # egale kleur ook na afsluiten in de hardware laten staan
         "msi_override": {"enabled": False},   # eigen MSI-GPU-ledbesturing (cross-flash)                   # naam -> {"effect","color","color2","speed","brightness","hw_mode","sensor","t_min","t_max"}
     },
     "manuals": {"auto": True, "models": {}},

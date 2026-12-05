@@ -57,6 +57,8 @@ uitpakken, `TempRGB.exe` starten, klaar. Python of andere programma's zijn niet 
 
 - **NVIDIA** via de officiële driver-bibliotheek (NVML): vermogenslimiet binnen de grenzen van de driver, core- en geheugen-offset.
   Elke wijziging krijgt een **15 s-test**: zonder bevestiging wordt alles teruggezet
+- **Egale kleur blijft staan**: bij effect *Statisch* wordt de kleur bij afsluiten in het apparaat opgeslagen
+- Reageren de moederbord-leds niet op een nieuw ASUS-bord? Zet **Windows Dynamic Lighting** aan in de BIOS
 - **rgb_scan.bat** (naast TempRGB.exe): rapport + lichttest als moederbord-leds niet reageren
 - **Zonetester** (RGB-tab): laat elke aansluiting om de beurt oplichten, verberg zones die je niet gebruikt en
   zoek met de led-teller het echte aantal leds per ARGB-header

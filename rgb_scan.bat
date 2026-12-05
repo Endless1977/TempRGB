@@ -85,6 +85,7 @@ W 'Lichttest doe je in TempRGB zelf: RGB-tab -> Zones testen.'
 W ' - gewone test: elke zone om de beurt in een eigen kleur (Direct-modus, zoals TempRGB stuurt)'
 W ' - Hardware-test: het apparaat in zijn eigen Static-modus, rood'
 W 'Schrijf erbij wat er bij elke zone oplicht, en of de Hardware-test wel/niet werkt.'
+W 'Tip: reageert een nieuw ASUS-bord helemaal niet? Zet Windows Dynamic Lighting aan in de BIOS.'
 
 $lines | Out-File -FilePath $out -Encoding utf8
 Write-Host ''

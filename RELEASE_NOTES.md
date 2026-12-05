@@ -13,6 +13,7 @@ RGB-besturing, temperatuur/FPS-overlay, fancurves en overklokken in één progra
 - Fancurves voor moederbord en videokaart, met veilige grenzen
 - Overklokken: NVIDIA via NVML (met een test van 15 seconden), CPU via Windows-energiebeheer
 - Tabblad Geavanceerd, met waarschuwing
+- **Nieuw in 0.5.3:** 'Egale kleur blijft staan na afsluiten': bij effect Statisch zet TempRGB de kleur bij het afsluiten in de Static-modus van het apparaat en slaat hem daar op (ook knop 'Nu vastzetten'). Tip: nieuwe ASUS-borden (bv. X870E-E Neo) reageren pas als 'Windows Dynamic Lighting' in de BIOS aan staat
 - **Opgelost in 0.5.2:** sensoren laadden niet als een nieuwe zip over een oude map was uitgepakt ('Failed to resolve Python.Runtime.Loader.Initialize'); NOODSTOP-knop-opmaak. Zonetester heeft een Hardware-test (Static-modus)
 - **Nieuw in 0.5.1:** Zonetester (RGB-tab → *Zones testen*): elke zone licht om de beurt op, zones markeren als 'niet gebruikt', led-teller om het echte aantal leds te vinden
 - **Nieuw in 0.5.0:** klokcurve (offset + plafond) met test, NOODSTOP (knop of Ctrl+Shift+F12: alles naar standaard + fans 100 % tot de temperaturen weer goed zijn) en 'Alles terug naar standaard'

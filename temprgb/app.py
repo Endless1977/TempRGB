@@ -626,7 +626,23 @@ class MainWindow(QMainWindow):
         self.chk_sync = QCheckBox("Alles synchroon (één instelling voor alle apparaten)")
         self.chk_sync.setChecked(rc.get("sync_all", False))
         self.chk_sync.toggled.connect(self._sync_toggled)
-        v.addWidget(self.chk_sync)
+        srow = QHBoxLayout()
+        srow.addWidget(self.chk_sync)
+        srow.addSpacing(24)
+        self.chk_hold = QCheckBox("Egale kleur blijft staan na afsluiten (opslaan in het apparaat)")
+        self.chk_hold.setToolTip("Bij effect 'Statisch' zet TempRGB bij het afsluiten de kleur in de eigen\n"
+                                 "Static-modus van het apparaat en slaat die daar op. Zo blijft de verlichting\n"
+                                 "zoals ingesteld, ook als TempRGB niet draait of na een herstart.")
+        self.chk_hold.setChecked(rc.get("hold_static", True))
+        self.chk_hold.toggled.connect(lambda on: (rc.__setitem__("hold_static", on), self.app.save_later()))
+        srow.addWidget(self.chk_hold)
+        b_hold = QPushButton("Nu vastzetten")
+        b_hold.setIcon(T.icon("check"))
+        b_hold.setToolTip("Sla de egale kleuren nu al op in de apparaten")
+        b_hold.clicked.connect(self._hold_now)
+        srow.addWidget(b_hold)
+        srow.addStretch(1)
+        v.addLayout(srow)
 
         split = QSplitter()
         left = QFrame()
@@ -783,6 +799,13 @@ class MainWindow(QMainWindow):
     def _dev_signature(self):
         return tuple((d.name, tuple((z[0], z[2]) for z in d.zones)) for d in self.app.rgb.devices) \
             + (self.cfg["rgb"].get("sync_all"), tuple(sorted(self.app.rgb.hidden())))
+
+    def _hold_now(self):
+        done = self.app.rgb.hold_static()
+        self.app.rgb.apply_now()
+        self.statusBar().showMessage(
+            ("Vastgezet in: " + ", ".join(done)) if done else
+            "Niets vastgezet: alleen apparaten met effect 'Statisch' worden opgeslagen.", 8000)
 
     def _zone_tester(self):
         from .tabs import ZoneTester
@@ -1309,6 +1332,11 @@ class TempRGBApp(QObject):
         self.sensors.stop()
         if self.fps:
             self.fps.stop()
+        if self.cfg["rgb"].get("hold_static", True):
+            try:
+                self.rgb.hold_static(final=True)
+            except Exception as e:
+                print(f"[rgb] vastzetten bij afsluiten: {e}")
         self.rgb.stop()
         if self.msi_dev:
             self.msi_dev.stop()

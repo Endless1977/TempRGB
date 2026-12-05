@@ -477,6 +477,51 @@ class RgbEngine(threading.Thread):
             self._dirty.wait(1.0 / fps)
             self._dirty.clear()
 
+    def hold_static(self, final=False):
+        """Apparaten met een egale kleur (effect 'Statisch') in hun eigen Static-modus zetten en die
+        in het apparaat opslaan. Dan blijft de verlichting zo staan als TempRGB afsluit, en ook na
+        een herstart (tot iets anders de leds aanstuurt). final=True: render-lus stoppen."""
+        done = []
+        with self._lock:
+            if final:
+                self._halt.set()
+            sync = self.cfg.get("sync_all")
+            hid = self.hidden()
+            for d in self.devices:
+                dev = getattr(d, "dev", None)
+                if dev is None or not hasattr(dev, "save_mode"):
+                    continue
+                dc = self.dev_cfg("__alle__") if sync else self.dev_cfg(d.name)
+                if dc["effect"] != "Statisch":
+                    continue
+
+                def col(key, cfg):
+                    return self.renderer.render(key, cfg, 1, 0, 1, 0.0, 0.0, self.sensor_lookup)[0]
+
+                base = col(d.name, dc)
+                try:
+                    if not d.ensure_mode("static"):
+                        continue
+                    if d.zones and not sync:
+                        for zname, _s, cnt, *_rest, zobj in d.zones:
+                            if cnt == 0 or zobj is None:
+                                continue
+                            key = f"{d.name}::{zname}"
+                            zc = self.dev_cfg(key)
+                            c = (0, 0, 0) if key in hid else \
+                                col(key, zc) if zc["effect"] == "Statisch" else base
+                            zobj.set_color(RGBColor(*c))
+                    else:
+                        dev.set_color(RGBColor(*base))
+                    dev.save_mode()
+                    d._last = None
+                    done.append(d.name)
+                except Exception as e:
+                    print(f"[rgb] vastzetten {d.name}: {e}")
+        if done:
+            print("[rgb] egale kleur vastgezet in: " + ", ".join(done))
+        return done
+
     def stop(self):
         self._halt.set()
         try:
