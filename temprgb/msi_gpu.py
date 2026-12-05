@@ -200,7 +200,7 @@ class MsiGpuDevice:
         self._applied = None
         self._lock = threading.Lock()
         self._wake = threading.Event()
-        self._stop = threading.Event()
+        self._halt = threading.Event()
         self.nv = None
         self.dev = self                # RgbEngine roept d.dev.set_color(...) aan
         threading.Thread(target=self._worker, daemon=True).start()
@@ -297,7 +297,7 @@ class MsiGpuDevice:
 
     def _worker(self):
         last_write = 0.0
-        while not self._stop.is_set():
+        while not self._halt.is_set():
             self._wake.wait(1.0)
             self._wake.clear()
             if not self.ready:
@@ -326,5 +326,5 @@ class MsiGpuDevice:
                 self.ready = False
 
     def stop(self):
-        self._stop.set()
+        self._halt.set()
         self._wake.set()

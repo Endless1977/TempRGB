@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 
 from PySide6.QtCore import Qt, QTimer, QObject, Signal, QSize
 from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPixmap, QFont, QBrush, QLinearGradient
@@ -1035,6 +1036,7 @@ class TempRGBApp(QObject):
         if not start_hidden:
             self.win.show()
         self._linked_once = bool(self.cfg["overlay"]["sensors"])
+        self._started = time.monotonic()
         self._rgb_linked = False
         self._wait_link = QTimer(self)
         self._wait_link.timeout.connect(self._first_link)
@@ -1162,10 +1164,12 @@ class TempRGBApp(QObject):
         """Koppelt zodra de tools klaar zijn (OpenRGB doet er bij de eerste start even over)."""
         if self.sensors.ok and not self._linked_once:
             self.auto_link_sensors(force=True)
-        if self.rgb.connected and self.rgb.devices and not self._rgb_linked:
+        n_dev = len(self.rgb.devices)
+        if self.rgb.connected and n_dev and (not self._rgb_linked or n_dev > getattr(self, "_rgb_linked_n", 0)):
             self._rgb_linked = True
+            self._rgb_linked_n = n_dev
             self.auto_link_rgb()
-        if self._linked_once and self._rgb_linked:
+        if self._linked_once and self._rgb_linked and time.monotonic() - self._started > 150:
             self._wait_link.stop()
 
     def auto_link_sensors(self, force=False):

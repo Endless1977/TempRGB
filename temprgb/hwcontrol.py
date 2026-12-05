@@ -66,7 +66,7 @@ class LhmBackend(threading.Thread):
         self.controls = {}      # id -> HwControl
         self._raw_controls = {}  # id -> .NET IControl
         self._q = queue.Queue()
-        self._stop = threading.Event()
+        self._halt = threading.Event()
         self._touched = set()
         self.ready = threading.Event()
 
@@ -86,7 +86,10 @@ class LhmBackend(threading.Thread):
 
     def stop(self):
         self.restore_all(wait=True)
-        self._stop.set()
+        self._halt.set()
+        # wachten tot computer.Close() klaar is, anders crasht .NET bij het afsluiten van Python
+        if self.is_alive():
+            self.join(timeout=5)
 
     # ---------- intern ----------
     def _load(self):
@@ -213,7 +216,7 @@ class LhmBackend(threading.Thread):
         self.ok = True
         self.status = "actief"
         last = 0.0
-        while not self._stop.is_set():
+        while not self._halt.is_set():
             # eerst opdrachten (snel reageren), dan elke seconde verversen
             try:
                 cmd, cid, arg = self._q.get(timeout=0.1)
@@ -279,7 +282,7 @@ class FanEngine(threading.Thread):
         self.cfg = cfg                  # cfg["fans"]
         self.lookup = sensor_lookup     # id -> object met .value (webreader of backend)
         self.state = {}                 # cid -> {"temp":…, "target":…, "last_ok":…}
-        self._stop = threading.Event()
+        self._halt = threading.Event()
 
     def chan_cfg(self, cid):
         ch = self.cfg.setdefault("channels", {})
@@ -329,7 +332,7 @@ class FanEngine(threading.Thread):
 
     def run(self):
         self.backend.ready.wait(30)
-        while not self._stop.is_set():
+        while not self._halt.is_set():
             if self.backend.ok:
                 for cid, ctrl in list(self.backend.controls.items()):
                     try:
@@ -345,7 +348,7 @@ class FanEngine(threading.Thread):
                         st["target"] = target
                     except Exception as e:
                         print(f"[fan] {cid}: {e}")
-            self._stop.wait(1.0)
+            self._halt.wait(1.0)
 
     def stop(self):
-        self._stop.set()
+        self._halt.set()

@@ -100,10 +100,10 @@ class SensorReader(threading.Thread):
         self.ok = False
         self.error = "nog niet verbonden"
         self.last_ok = 0.0
-        self._stop = threading.Event()
+        self._halt = threading.Event()
 
     def run(self):
-        while not self._stop.is_set():
+        while not self._halt.is_set():
             t0 = time.time()
             try:
                 with urllib.request.urlopen(self.url, timeout=2) as r:
@@ -115,10 +115,10 @@ class SensorReader(threading.Thread):
             except Exception as e:
                 self.ok = False
                 self.error = str(e)
-            self._stop.wait(max(0.1, self.interval - (time.time() - t0)))
+            self._halt.wait(max(0.1, self.interval - (time.time() - t0)))
 
     def stop(self):
-        self._stop.set()
+        self._halt.set()
 
     def get(self, sid):
         return self.sensors.get(sid)

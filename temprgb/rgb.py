@@ -249,11 +249,13 @@ class RgbEngine(threading.Thread):
         self._orgb = []          # apparaten van OpenRGB
         self.extra = []          # eigen besturingen (bv. MSI-GPU zonder OpenRGB)
         self.hidden_gpu = False  # OpenRGB-GPU verbergen als de eigen MSI-besturing actief is
+        self._connected_at = 0.0
+        self._next_check = 0.0
         self.status = "niet verbonden"
         self.connected = False
         self.renderer = Renderer()
         self._lock = threading.RLock()
-        self._stop = threading.Event()
+        self._halt = threading.Event()
         self._dirty = threading.Event()
         self._want_connect = threading.Event()
         if cfg.get("auto_connect", True):
@@ -282,6 +284,8 @@ class RgbEngine(threading.Thread):
             with self._lock:
                 self.devices = _make_devices(self.client.devices)
             self.connected = True
+            self._connected_at = time.monotonic()
+            self._next_check = self._connected_at + 5
             self.status = f"verbonden, {len(self.devices)} apparaten"
             self._dirty.set()
             return True
@@ -371,7 +375,7 @@ class RgbEngine(threading.Thread):
     def run(self):
         t0 = last = time.monotonic()
         next_retry = 0
-        while not self._stop.is_set():
+        while not self._halt.is_set():
             if not self.connected:
                 if self._want_connect.is_set() and time.monotonic() >= next_retry:
                     if not self._connect():
@@ -385,10 +389,23 @@ class RgbEngine(threading.Thread):
                                 self._render_device(d, now - t0, dt)
                     except Exception as e:
                         self.status = f"effectfout: {e}"
-                self._stop.wait(0.2)
+                self._halt.wait(0.2)
                 continue
             fps = max(2, min(60, int(self.cfg.get("fps", 20))))
             now = time.monotonic()
+            # OpenRGB vindt apparaten niet allemaal tegelijk (bv. het moederbord via USB later
+            # dan het geheugen): de eerste 2 minuten na verbinden regelmatig opnieuw kijken
+            if self._orgb and now - self._connected_at < 120 and now >= self._next_check:
+                self._next_check = now + 5
+                try:
+                    with self._lock:
+                        before = len(self._orgb)
+                        self.client.update()
+                        if len(self.client.devices) != before:
+                            self.devices = _make_devices(self.client.devices)
+                            self.status = f"verbonden, {len(self._orgb)} apparaten"
+                except Exception:
+                    pass
             if not self._orgb and now >= next_retry:
                 # OpenRGB is nog apparaten aan het zoeken: af en toe opnieuw vragen
                 self.rescan()
@@ -410,7 +427,7 @@ class RgbEngine(threading.Thread):
             self._dirty.clear()
 
     def stop(self):
-        self._stop.set()
+        self._halt.set()
         try:
             if self.client:
                 self.client.disconnect()

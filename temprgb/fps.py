@@ -41,7 +41,7 @@ class FpsMonitor(threading.Thread):
         self.status = "niet gestart"
         self.running = False
         self._lock = threading.Lock()
-        self._stop = threading.Event()
+        self._halt = threading.Event()
 
     def run(self):
         if not self.exe or not os.path.isfile(self.exe):
@@ -49,7 +49,7 @@ class FpsMonitor(threading.Thread):
             return
         args = [self.exe, "--output_stdout", "--stop_existing_session",
                 "--session_name", SESSION]
-        while not self._stop.is_set():
+        while not self._halt.is_set():
             try:
                 self.proc = subprocess.Popen(
                     args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -62,19 +62,19 @@ class FpsMonitor(threading.Thread):
             self.status = "actief"
             self._read(self.proc.stdout)
             self.running = False
-            if self._stop.is_set():
+            if self._halt.is_set():
                 break
             # PresentMon gestopt: meestal geen adminrechten
             self.status = self.status if self.status.startswith("fout") else \
                 "PresentMon stopte (start TempRGB als administrator)"
-            self._stop.wait(5)
+            self._halt.wait(5)
 
     def _read(self, stream):
         header = None
         i_app = i_pid = i_ft = -1
         last_text = []
         for line in stream:
-            if self._stop.is_set():
+            if self._halt.is_set():
                 break
             if header is None:
                 if "ProcessID" in line and "Application" in line:
@@ -146,7 +146,7 @@ class FpsMonitor(threading.Thread):
         return fps, ft_avg, low, name
 
     def stop(self):
-        self._stop.set()
+        self._halt.set()
         p = self.proc
         if p and p.poll() is None:
             try:
