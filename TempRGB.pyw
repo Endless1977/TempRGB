@@ -48,7 +48,11 @@ def _open_log():
     sys.stdout = _Tee(f, sys.__stdout__)
     sys.stderr = _Tee(f, sys.__stderr__)
     faulthandler.enable(f)  # ook harde crashes (bv. in Qt) komen in het log
-    print(f"\n===== {datetime.datetime.now():%Y-%m-%d %H:%M:%S}  start  pid={os.getpid()}  "
+    try:
+        from temprgb import __version__ as ver
+    except Exception:
+        ver = "?"
+    print(f"\n===== {datetime.datetime.now():%Y-%m-%d %H:%M:%S}  TempRGB {ver}  start  pid={os.getpid()}  "
           f"python={sys.version.split()[0]}  exe={sys.executable}  args={sys.argv[1:]}")
     return f
 
