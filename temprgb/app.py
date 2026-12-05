@@ -613,7 +613,8 @@ class MainWindow(QMainWindow):
         for text, ic, fn in (("Verbinden met OpenRGB", "link", self.app.rgb.request_connect),
                              ("Apparaten verversen", "refresh",
                               lambda: (self.app.rgb.rescan(), self.rebuild_devices())),
-                             ("Opnieuw toepassen", "refresh", self.app.rgb.apply_now)):
+                             ("Opnieuw toepassen", "refresh", self.app.rgb.apply_now),
+                             ("Zones testen", "leds", self._zone_tester)):
             b = QPushButton(text)
             b.setIcon(T.icon(ic))
             b.setIconSize(QSize(22, 22))
@@ -781,7 +782,12 @@ class MainWindow(QMainWindow):
 
     def _dev_signature(self):
         return tuple((d.name, tuple((z[0], z[2]) for z in d.zones)) for d in self.app.rgb.devices) \
-            + (self.cfg["rgb"].get("sync_all"),)
+            + (self.cfg["rgb"].get("sync_all"), tuple(sorted(self.app.rgb.hidden())))
+
+    def _zone_tester(self):
+        from .tabs import ZoneTester
+        ZoneTester(self.app, self).exec()
+        self.rebuild_devices()
 
     def rebuild_devices(self):
         cur = self.dev_tree.currentItem().data(0, Qt.UserRole) if self.dev_tree.currentItem() else None
@@ -798,6 +804,8 @@ class MainWindow(QMainWindow):
             it.setData(0, Qt.UserRole, d.name)
             if not self.cfg["rgb"].get("sync_all"):
                 for z in d.zones:
+                    if f"{d.name}::{z[0]}" in self.app.rgb.hidden():
+                        continue
                     label = z[0] + ("  (ARGB-header)" if z[3] else "")
                     zi = QTreeWidgetItem(it, [label, str(z[2]), ""])
                     zi.setIcon(0, T.icon("leds" if z[3] or z[2] > 1 else "monitor"))
@@ -1200,7 +1208,7 @@ class TempRGBApp(QObject):
         # lege ARGB-headers (0 leds) een startwaarde geven, anders gaat er niets naartoe
         for d in list(self.rgb.devices):
             for name, _s, cnt, resizable, lo, hi, _z in list(d.zones):
-                if resizable and cnt == 0:
+                if resizable and cnt == 0 and f"{d.name}::{name}" not in self.rgb.hidden():
                     size = max(lo, min(hi, 30))
                     if self.rgb.resize_zone(d.name, name, size):
                         linked.append(f"{d.category} '{name}' → {size} leds (pas aan in RGB-tab)")

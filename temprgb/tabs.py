@@ -8,7 +8,7 @@ from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QBrush, Q
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QFrame,
     QGridLayout, QHBoxLayout, QHeaderView, QLabel, QMessageBox, QPushButton, QSlider, QSpinBox,
-    QSplitter, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+    QSplitter, QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from . import config, hwcontrol, theme as T, tuning
@@ -1372,3 +1372,158 @@ class ManualsTab(QWidget):
         from PySide6.QtCore import QUrl
         from PySide6.QtGui import QDesktopServices
         QDesktopServices.openUrl(QUrl(url))
+
+
+class ZoneTester(QDialog):
+    """Laat elke RGB-zone om de beurt oplichten zodat je ziet welke aansluiting wat is.
+    Per zone: markeren als 'niet gebruikt' (verdwijnt uit de lijst, blijft uit) en het
+    echte aantal leds zoeken met de led-teller."""
+
+    COLORS = [(255, 0, 0), (0, 255, 0), (0, 90, 255), (255, 255, 255), (255, 0, 255), (0, 255, 255),
+              (255, 160, 0), (255, 255, 0)]
+
+    def __init__(self, app, parent=None):
+        super().__init__(parent)
+        self.app = app
+        self.setWindowTitle("Zonetester")
+        self.resize(820, 560)
+        self.items = []         # (apparaat, zone-tuple)
+        for d in app.rgb.devices:
+            for z in d.zones:
+                self.items.append((d, z))
+        hidden = app.rgb.hidden()
+        v = QVBoxLayout(self)
+        intro = QLabel("Elke zone licht om de beurt op in een eigen kleur; de rest gaat uit. Kijk in de kast wat er "
+                       "oplicht. Zie je <b>niets</b>, vink dan <b>niet gebruikt</b> aan: die zone verdwijnt uit het "
+                       "RGB-tabblad en blijft uit. Met de <b>led-teller</b> zoek je het echte aantal leds: verhoog "
+                       "tot de witte led de laatste is die oplicht.")
+        intro.setWordWrap(True)
+        v.addWidget(intro)
+        self.table = QTableWidget(len(self.items), 4)
+        self.table.setHorizontalHeaderLabels(["Kleur", "Apparaat / zone", "Leds", "Niet gebruikt"])
+        self.table.verticalHeader().setVisible(False)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.checks = []
+        for r, (d, z) in enumerate(self.items):
+            c = self.COLORS[r % len(self.COLORS)]
+            sw = QTableWidgetItem("")
+            sw.setBackground(QColor(*c))
+            self.table.setItem(r, 0, sw)
+            self.table.setItem(r, 1, QTableWidgetItem(f"{d.category}: {d.name}  ›  {z[0]}"))
+            self.table.setItem(r, 2, QTableWidgetItem(str(z[2])))
+            cb = QCheckBox()
+            cb.setChecked(f"{d.name}::{z[0]}" in hidden)
+            self.checks.append(cb)
+            self.table.setCellWidget(r, 3, cb)
+        hh = self.table.horizontalHeader()
+        hh.setSectionResizeMode(1, QHeaderView.Stretch)
+        self.table.setColumnWidth(0, 60)
+        self.table.currentCellChanged.connect(lambda r, *_: self._show(r))
+        v.addWidget(self.table, 1)
+        self.now = QLabel()
+        self.now.setStyleSheet(f"color:{T.ORANGE}; font-weight:bold; font-size:12pt")
+        v.addWidget(self.now)
+        row = QHBoxLayout()
+        self.b_prev = QPushButton("◀ Vorige")
+        self.b_next = QPushButton("Volgende ▶")
+        self.b_auto = QPushButton("Automatisch doorlopen")
+        self.b_auto.setCheckable(True)
+        self.b_all = QPushButton("Alle zones tegelijk")
+        self.b_prev.clicked.connect(lambda: self._step(-1))
+        self.b_next.clicked.connect(lambda: self._step(1))
+        self.b_auto.toggled.connect(lambda on: self.auto.start(2500) if on else self.auto.stop())
+        self.b_all.clicked.connect(self._all)
+        for b in (self.b_prev, self.b_next, self.b_auto, self.b_all):
+            row.addWidget(b)
+        v.addLayout(row)
+        cnt = QHBoxLayout()
+        self.chk_count = QCheckBox("Led-teller:")
+        self.count = QSpinBox()
+        self.count.setRange(1, 500)
+        self.count.setSuffix(" leds")
+        self.b_setcount = QPushButton("Aantal vastleggen voor deze zone")
+        self.chk_count.toggled.connect(lambda _x: self._show(self.table.currentRow()))
+        self.count.valueChanged.connect(lambda _x: self._show(self.table.currentRow()))
+        self.b_setcount.clicked.connect(self._set_count)
+        cnt.addWidget(self.chk_count)
+        cnt.addWidget(self.count)
+        cnt.addWidget(self.b_setcount)
+        cnt.addStretch(1)
+        v.addLayout(cnt)
+        bb = QHBoxLayout()
+        bb.addStretch(1)
+        b_ok = QPushButton("Opslaan en sluiten")
+        b_ok.setIcon(T.icon("check"))
+        b_ok.clicked.connect(self.accept)
+        bb.addWidget(b_ok)
+        v.addLayout(bb)
+        self.auto = QTimer(self)
+        self.auto.timeout.connect(lambda: self._step(1))
+        if self.items:
+            self.table.selectRow(0)
+            self._show(0)
+        else:
+            self.now.setText("Geen RGB-apparaten gevonden. Doe eerst een HW-scan.")
+
+    def _show(self, r):
+        if not (0 <= r < len(self.items)):
+            return
+        d, z = self.items[r]
+        cur = next((zz for zz in d.zones if zz[0] == z[0]), z)
+        counting = self.chk_count.isChecked()
+        if counting and cur[3] and self.count.value() > cur[2]:
+            # ARGB-header: teller voorbij het ingestelde aantal -> zone meegroeien
+            self.app.rgb.resize_zone(d.name, z[0], self.count.value())
+            cur = next((zz for zz in d.zones if zz[0] == z[0]), cur)
+            self.table.item(r, 2).setText(str(cur[2]))
+        n = cur[2]
+        self.count.blockSignals(True)
+        self.count.setMaximum(500 if cur[3] else max(1, n))
+        self.count.blockSignals(False)
+        self.app.rgb.test = {"dev": d.name, "zone": z[0], "color": self.COLORS[r % len(self.COLORS)],
+                             "count": self.count.value() if counting else None}
+        self.app.rgb.apply_now()
+        txt = f"Nu: {d.category} › {z[0]}  ({n} leds)"
+        if n == 0:
+            txt += " — 0 leds: zet de led-teller aan of klik 'Aantal vastleggen' (30)"
+        elif counting:
+            txt += f" — teller: {self.count.value()} groen, laatste wit"
+        self.now.setText(txt)
+        self.b_setcount.setEnabled(bool(cur[3]))
+        self.count.setEnabled(True)
+
+    def _step(self, delta):
+        if not self.items:
+            return
+        r = (self.table.currentRow() + delta) % len(self.items)
+        self.table.selectRow(r)
+
+    def _all(self):
+        self.b_auto.setChecked(False)
+        self.app.rgb.test = None
+        self.app.rgb.apply_now()
+        self.now.setText("Alle zones weer op hun eigen effect.")
+
+    def _set_count(self):
+        r = self.table.currentRow()
+        if not (0 <= r < len(self.items)):
+            return
+        d, z = self.items[r]
+        n = self.count.value() if self.chk_count.isChecked() else 30
+        if self.app.rgb.resize_zone(d.name, z[0], n):
+            self.table.item(r, 2).setText(str(n))
+            self.count.setMaximum(500)
+            self._show(r)
+
+    def done(self, result):
+        self.auto.stop()
+        self.app.rgb.test = None
+        hid = [f"{d.name}::{z[0]}" for (d, z), cb in zip(self.items, self.checks) if cb.isChecked()]
+        keep = [k for k in self.app.cfg["rgb"].get("hidden_zones", [])
+                if not any(k == f"{d.name}::{z[0]}" for d, z in self.items)]
+        self.app.cfg["rgb"]["hidden_zones"] = keep + hid
+        self.app.rgb.apply_now()
+        self.app.save_later()
+        super().done(result)

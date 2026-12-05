@@ -13,6 +13,7 @@ RGB-besturing, temperatuur/FPS-overlay, fancurves en overklokken in één progra
 - Fancurves voor moederbord en videokaart, met veilige grenzen
 - Overklokken: NVIDIA via NVML (met een test van 15 seconden), CPU via Windows-energiebeheer
 - Tabblad Geavanceerd, met waarschuwing
+- **Nieuw in 0.5.1:** Zonetester (RGB-tab → *Zones testen*): elke zone licht om de beurt op, zones markeren als 'niet gebruikt', led-teller om het echte aantal leds te vinden
 - **Nieuw in 0.5.0:** klokcurve (offset + plafond) met test, NOODSTOP (knop of Ctrl+Shift+F12: alles naar standaard + fans 100 % tot de temperaturen weer goed zijn) en 'Alles terug naar standaard'
 - **Opgelost in 0.4.2:** in de losse TempRGB.exe werkten sensoren en fans niet (Windows blokkeerde de DLL's uit de gedownloade zip)
 - **Opgelost in 0.4.1:** HW-scan stopte met 'Event object is not callable'; moederbord-RGB ontbrak soms als OpenRGB het later vond dan het geheugen; crash bij afsluiten

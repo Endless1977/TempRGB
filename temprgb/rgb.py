@@ -258,6 +258,8 @@ class RgbEngine(threading.Thread):
         self._halt = threading.Event()
         self._dirty = threading.Event()
         self._want_connect = threading.Event()
+        # zonetester: {"dev": naam, "zone": naam|None, "color": (r,g,b), "count": int|None}
+        self.test = None
         if cfg.get("auto_connect", True):
             self._want_connect.set()
 
@@ -339,10 +341,41 @@ class RgbEngine(threading.Thread):
         return c
 
     # ---------- tekenen ----------
+    def _render_test(self, d):
+        tz = self.test
+        if not d.ensure_software_mode() or d.n_leds == 0:
+            return
+        colors = [(0, 0, 0)] * d.n_leds
+        if tz.get("dev") == d.name:
+            for zname, start, cnt, *_ in d.zones:
+                if tz.get("zone") not in (None, zname):
+                    continue
+                k = tz.get("count")
+                for i in range(cnt):
+                    if k is None:
+                        c = tz["color"]
+                    elif i == k - 1:
+                        c = (255, 255, 255)        # laatste led van de telling: wit
+                    elif i < k:
+                        c = (0, 200, 40)
+                    else:
+                        c = (0, 0, 0)
+                    if start + i < len(colors):
+                        colors[start + i] = c
+        d.push(colors)
+
+    def hidden(self):
+        return set(self.cfg.get("hidden_zones", []))
+
     def _render_device(self, d, t, dt):
+        if self.test is not None:
+            self._render_test(d)
+            return
         sync = self.cfg.get("sync_all")
         dc = self.dev_cfg("__alle__") if sync else self.dev_cfg(d.name)
-        zone_cfgs = [] if sync else [(z, self.dev_cfg(f"{d.name}::{z[0]}")) for z in d.zones]
+        hid = self.hidden()
+        zone_cfgs = [] if sync else [(z, self.dev_cfg(f"{d.name}::{z[0]}")) for z in d.zones
+                                     if f"{d.name}::{z[0]}" not in hid]
         own_zones = [(z, c) for z, c in zone_cfgs if c["effect"] != FOLLOW]
 
         if hasattr(d, "brightness"):          # eigen besturing met hardware-helderheid/-snelheid
@@ -370,6 +403,9 @@ class RgbEngine(threading.Thread):
                 continue
             zcol = self.renderer.render(f"{d.name}::{zname}", zc, cnt, 0, cnt, t, dt, self.sensor_lookup)
             colors[start:start + cnt] = zcol
+        for zname, start, cnt, *_ in d.zones:          # 'niet gebruikt' gemarkeerde zones: uit
+            if f"{d.name}::{zname}" in self.hidden():
+                colors[start:start + cnt] = [(0, 0, 0)] * cnt
         d.push(colors)
 
     def run(self):
