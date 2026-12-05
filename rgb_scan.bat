@@ -17,7 +17,7 @@ exit /b
 # ------------------------------------------------------------------------------------------
 # TempRGB RGB-scan: zoekt uit waarom de moederbord-leds niet reageren.
 # Zet dit bestand in de map met TempRGB.exe en dubbelklik. Er wordt niets geïnstalleerd of
-# blijvend gewijzigd; alleen tijdens de lichttest krijgen de leds even een testkleur.
+# blijvend gewijzigd.
 # Resultaat: rgb_rapport.txt in dezelfde map.
 # ------------------------------------------------------------------------------------------
 $ErrorActionPreference = 'Continue'
@@ -80,83 +80,11 @@ if (Test-Path $cfgf) {
   } catch { W ('config.json niet leesbaar: ' + $_) }
 }
 
-Sec 'Rechtstreekse test met de RGB-module (OpenRGB, zonder TempRGB)'
-$orgb = Get-ChildItem -LiteralPath $here -Recurse -Filter 'OpenRGB.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
-if (-not $orgb) {
-  W 'OpenRGB.exe niet gevonden onder deze map; test overgeslagen.'
-} else {
-  while (Get-Process -Name 'TempRGB', 'OpenRGB' -ErrorAction SilentlyContinue) {
-    Write-Host ''
-    Write-Host 'TempRGB (of OpenRGB) draait nog. Sluit TempRGB helemaal (ook in het systeemvak) en druk dan op Enter.' -ForegroundColor Yellow
-    Write-Host 'Typ "s" + Enter om deze test over te slaan.' -ForegroundColor Yellow
-    if ((Read-Host) -eq 's') { break }
-  }
-  if (-not (Get-Process -Name 'TempRGB', 'OpenRGB' -ErrorAction SilentlyContinue)) {
-    $tmp = Join-Path $env:TEMP ('temprgb_scan_' + [guid]::NewGuid().ToString('N').Substring(0, 8))
-    New-Item -ItemType Directory -Path $tmp | Out-Null
-    function RunOrgb($argList, $secs) {
-      $o = Join-Path $tmp 'out.txt'; $e = Join-Path $tmp 'err.txt'
-      $p = Start-Process -FilePath $orgb.FullName -ArgumentList $argList -WorkingDirectory $orgb.DirectoryName `
-           -RedirectStandardOutput $o -RedirectStandardError $e -NoNewWindow -PassThru
-      if (-not $p.WaitForExit($secs * 1000)) { try { $p.Kill() } catch {}; W "(na $secs s afgebroken)" }
-      $txt = @(); if (Test-Path $o) { $txt += Get-Content $o }; if (Test-Path $e) { $txt += Get-Content $e }
-      return $txt
-    }
-    W ('OpenRGB: ' + $orgb.FullName)
-    (RunOrgb @('--version') 20) | Select-Object -First 5 | ForEach-Object { W $_ }
-    Write-Host 'Apparaten zoeken (kan tot een minuut duren)...'
-    $list = @(RunOrgb @('--config', "`"$tmp`"", '--noautoconnect', '--list-devices') 90)
-    W '--- gevonden apparaten ---'
-    $list | ForEach-Object { W $_ }
-    $mb = $null; $zones = @()
-    for ($i = 0; $i -lt $list.Count; $i++) {
-      if ($list[$i] -match '^\s*(\d+):\s*(.+)$') {
-        $idx = $matches[1]; $name = $matches[2]
-        $block = $list[($i + 1)..([Math]::Min($i + 12, $list.Count - 1))] -join "`n"
-        if ($block -match 'Type:\s*Motherboard' -or $name -match 'ASUS') {
-          $mb = $idx
-          if ($block -match "Zones:\s*(.+)") { $zones = [regex]::Matches($matches[1], "'([^']+)'") | ForEach-Object { $_.Groups[1].Value } }
-          break
-        }
-      }
-    }
-    if ($null -eq $mb) {
-      W '>>> Moederbord NIET gevonden door de RGB-module.'
-    } else {
-      W ("Moederbord is apparaat {0}; zones: {1}" -f $mb, ($zones -join ' | '))
-      $sizeArgs = @()
-      for ($z = 0; $z -lt $zones.Count; $z++) { if ($zones[$z] -match 'Addressable') { $sizeArgs += @('--device', $mb, '--zone', $z, '--size', '60') } }
-      $answers = @{}
-      foreach ($t in @(
-          @{ naam = 'Static ROOD (hardware-modus)'; args = @('--mode', 'static', '--color', 'FF0000') },
-          @{ naam = 'Direct GROEN (zoals TempRGB stuurt)'; args = @('--mode', 'direct', '--color', '00FF00') })) {
-        Write-Host ''
-        Write-Host ("Test: " + $t.naam + ' ...') -ForegroundColor Cyan
-        $a = @('--config', "`"$tmp`"", '--noautoconnect') + $sizeArgs + @('--device', $mb) + $t.args
-        $res = RunOrgb $a 90
-        $res | Select-Object -Last 8 | ForEach-Object { W ('  ' + $_) }
-        Start-Sleep -Seconds 2
-        $ans = Read-Host ('Kijk in de kast. Lichten de moederbord-/header-leds nu ' + ($(if ($t.naam -match 'ROOD') { 'ROOD' } else { 'GROEN' })) + ' op? (j = alles, d = deels, n = niets)')
-        W ("Antwoord bij " + $t.naam + ': ' + $ans)
-        $answers[$t.naam] = $ans
-      }
-      if ($zones.Count -gt 0) {
-        Write-Host ''
-        if ((Read-Host 'Wil je ook elke zone apart testen (wit), om te zien welke aansluiting wat is? (j/n)') -eq 'j') {
-          for ($z = 0; $z -lt $zones.Count; $z++) {
-            $a = @('--config', "`"$tmp`"", '--noautoconnect') + $sizeArgs + @('--device', $mb, '--mode', 'direct', '--color', '000000', '--device', $mb, '--zone', $z, '--color', 'FFFFFF')
-            RunOrgb $a 90 | Out-Null
-            $ans = Read-Host ("Zone '" + $zones[$z] + "' is nu WIT. Wat licht er op? (bv. 'fans boven', 'logo op bord', 'niets')")
-            W ("Zone '{0}': {1}" -f $zones[$z], $ans)
-          }
-        }
-      }
-      $logs = Get-ChildItem -LiteralPath (Join-Path $tmp 'logs') -ErrorAction SilentlyContinue
-      foreach ($lf in $logs) { W ('--- OpenRGB-log ' + $lf.Name + ' (laatste 60 regels) ---'); Get-Content $lf.FullName | Select-Object -Last 60 | ForEach-Object { W $_ } }
-    }
-    Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
-  }
-}
+Sec 'Lichttest'
+W 'Lichttest doe je in TempRGB zelf: RGB-tab -> Zones testen.'
+W ' - gewone test: elke zone om de beurt in een eigen kleur (Direct-modus, zoals TempRGB stuurt)'
+W ' - Hardware-test: het apparaat in zijn eigen Static-modus, rood'
+W 'Schrijf erbij wat er bij elke zone oplicht, en of de Hardware-test wel/niet werkt.'
 
 $lines | Out-File -FilePath $out -Encoding utf8
 Write-Host ''

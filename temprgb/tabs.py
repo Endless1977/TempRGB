@@ -582,7 +582,7 @@ class TuningTab(QWidget):
         self.b_stop = QPushButton("■  NOODSTOP")
         self.b_stop.setMinimumHeight(40)
         self.b_stop.setStyleSheet(f"QPushButton {{ background:#7A0F0F; border:1px solid {WARN}; color:white; "
-                                  "font-weight:bold; padding:8px 22px; }} QPushButton:hover {{ background:#A01515; }}")
+                                  "font-weight:bold; padding:8px 22px; } QPushButton:hover { background:#A01515; }")
         self.b_stop.clicked.connect(lambda: self.app.safety.emergency("noodstop-knop"))
         T.glow(self.b_stop, WARN, radius=24, strength=170, corner=7)
         topbar.addWidget(b_def)
@@ -1431,11 +1431,15 @@ class ZoneTester(QDialog):
         self.b_auto = QPushButton("Automatisch doorlopen")
         self.b_auto.setCheckable(True)
         self.b_all = QPushButton("Alle zones tegelijk")
+        self.b_hw = QPushButton("Hardware-test (rood, zonder Direct)")
+        self.b_hw.setToolTip("Zet het apparaat in zijn eigen 'Static'-modus met rood. Licht dat wel op en de\n"
+                             "gewone test niet? Dan werkt Direct-modus niet op deze controller.")
+        self.b_hw.clicked.connect(self._hw_test)
         self.b_prev.clicked.connect(lambda: self._step(-1))
         self.b_next.clicked.connect(lambda: self._step(1))
         self.b_auto.toggled.connect(lambda on: self.auto.start(2500) if on else self.auto.stop())
         self.b_all.clicked.connect(self._all)
-        for b in (self.b_prev, self.b_next, self.b_auto, self.b_all):
+        for b in (self.b_prev, self.b_next, self.b_auto, self.b_all, self.b_hw):
             row.addWidget(b)
         v.addLayout(row)
         cnt = QHBoxLayout()
@@ -1505,6 +1509,17 @@ class ZoneTester(QDialog):
         self.app.rgb.test = None
         self.app.rgb.apply_now()
         self.now.setText("Alle zones weer op hun eigen effect.")
+
+    def _hw_test(self):
+        r = self.table.currentRow()
+        if not (0 <= r < len(self.items)):
+            return
+        self.b_auto.setChecked(False)
+        d, _z = self.items[r]
+        self.app.rgb.test = {"dev": d.name, "hw": True, "color": (255, 0, 0)}
+        self.app.rgb.apply_now()
+        self.now.setText(f"Hardware-test: {d.category} in Static-modus, rood (hele apparaat). "
+                         "Klik een zone om terug te gaan naar de gewone test.")
 
     def _set_count(self):
         r = self.table.currentRow()

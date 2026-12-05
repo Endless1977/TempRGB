@@ -343,6 +343,21 @@ class RgbEngine(threading.Thread):
     # ---------- tekenen ----------
     def _render_test(self, d):
         tz = self.test
+        if tz.get("hw"):
+            sent = tz.setdefault("sent", set())
+            if d.name in sent:
+                return
+            sent.add(d.name)
+            try:
+                if tz["dev"] == d.name:
+                    if d.ensure_mode("static") or d.ensure_mode("direct"):
+                        d.dev.set_color(RGBColor(*tz["color"]))
+                elif d.ensure_software_mode():
+                    d._last = None
+                    d.push([(0, 0, 0)] * d.n_leds)
+            except Exception as e:
+                print(f"[rgb] hardware-test {d.name}: {e}")
+            return
         if not d.ensure_software_mode() or d.n_leds == 0:
             return
         colors = [(0, 0, 0)] * d.n_leds

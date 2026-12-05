@@ -69,9 +69,16 @@ def _unblock_own_files():
     halen we die markering weg — hetzelfde als 'Blokkering opheffen' in Eigenschappen."""
     if os.name != "nt" or not getattr(sys, "frozen", False):
         return
+    try:
+        from temprgb import __version__ as ver
+    except Exception:
+        ver = "?"
     marker = os.path.join(LOG_DIR, ".unblocked")
-    if os.path.isfile(marker):
-        return
+    try:
+        if open(marker).read().strip() == ver:      # per versie opnieuw (nieuwe zip over oude map)
+            return
+    except OSError:
+        pass
     n = 0
     for root, _dirs, files in os.walk(LOG_DIR):
         for f in files:
@@ -83,7 +90,7 @@ def _unblock_own_files():
     print(f"blokkering opgeheven voor {n} bestanden")
     try:
         with open(marker, "w") as fh:
-            fh.write("ok")
+            fh.write(ver)
     except OSError:
         pass
 

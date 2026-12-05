@@ -56,6 +56,32 @@ class HwControl:
         return f"{self.name} ({self.hardware})"
 
 
+def _unblock_runtime(lhm):
+    """.NET Framework weigert DLL's met de 'van internet'-markering (Zone.Identifier) uit een
+    gedownloade zip. Vóór elke keer laden de markering weghalen bij pythonnet, clr_loader en
+    LibreHardwareMonitor (zelfde als 'Blokkering opheffen' in Eigenschappen)."""
+    if os.name != "nt":
+        return
+    dirs = [lhm]
+    for mod in ("pythonnet", "clr_loader"):
+        try:
+            m = __import__(mod)
+            dirs.append(os.path.dirname(m.__file__))
+        except Exception:
+            pass
+    n = 0
+    for base in dirs:
+        for root, _d, files in os.walk(base):
+            for f in files:
+                try:
+                    os.remove(os.path.join(root, f) + ":Zone.Identifier")
+                    n += 1
+                except OSError:
+                    pass
+    if n:
+        print(f"[hw] blokkering opgeheven voor {n} bestanden in {', '.join(dirs)}")
+
+
 class LhmBackend(threading.Thread):
     def __init__(self):
         super().__init__(daemon=True)
@@ -96,6 +122,7 @@ class LhmBackend(threading.Thread):
         d = lhm_dir()
         if not d:
             raise RuntimeError("LibreHardwareMonitorLib.dll niet gevonden (doe de HW-scan met 'tools installeren')")
+        _unblock_runtime(d)
         try:
             from pythonnet import set_runtime
             from clr_loader import get_netfx
