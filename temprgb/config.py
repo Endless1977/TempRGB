@@ -51,7 +51,6 @@ DEFAULTS = {
         "no_safety": False,
     },
     "paths": {
-        "lhm_url": "http://127.0.0.1:8085/data.json",
         "lhm_exe": "",
         "openrgb_exe": "",
         "presentmon_exe": "",

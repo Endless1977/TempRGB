@@ -12,7 +12,6 @@ import os
 import re
 import shutil
 import subprocess
-import time
 import urllib.request
 
 from . import config
@@ -367,71 +366,83 @@ def process_running(name_prefix):
     return any(line.lower().startswith(f'"{name_prefix.lower()}') for line in r.stdout.splitlines())
 
 
-def prepare_lhm_config(exe, port=8085):
-    """Zet in LibreHardwareMonitor.config de webserver aan + minimized in tray."""
-    cfg_path = os.path.join(os.path.dirname(exe), "LibreHardwareMonitor.config")
-    wanted = {"runWebServerMenuItem": "true", "listenerPort": str(port),
-              "startMinimizedMenuItem": "true", "minTrayMenuItem": "true",
-              "minCloseMenuItem": "true"}
-    try:
-        import xml.etree.ElementTree as ET
-        if os.path.isfile(cfg_path):
-            tree = ET.parse(cfg_path)
-            root = tree.getroot()
-        else:
-            root = ET.Element("configuration")
-            tree = ET.ElementTree(root)
-        app = root.find("appSettings")
-        if app is None:
-            app = ET.SubElement(root, "appSettings")
-        existing = {e.get("key"): e for e in app.findall("add")}
-        for k, v in wanted.items():
-            if k in existing:
-                existing[k].set("value", v)
-            else:
-                ET.SubElement(app, "add", key=k, value=v)
-        tree.write(cfg_path, encoding="utf-8", xml_declaration=True)
-        return True
-    except Exception:
-        return False   # bv. in Program Files zonder schrijfrechten
+def stop_own_processes(name):
+    """Stopt processen met deze naam die uit ónze tools-map draaien (bv. een oude
+    OpenRGB met tray-icoon of het LibreHardwareMonitor-programma van eerdere versies)."""
+    if os.name != "nt":
+        return
+    tools = config.TOOLS_DIR.replace("'", "''")
+    script = (f"Get-Process -Name '{name}' -ErrorAction SilentlyContinue | "
+              f"Where-Object {{ $_.Path -like '{tools}*' }} | Stop-Process -Force")
+    subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+                   capture_output=True, creationflags=NOWIN, timeout=20)
 
 
-def start_lhm(exe, port=8085):
-    if not exe or process_running("LibreHardwareMonitor"):
-        return False
-    prepare_lhm_config(exe, port)
-    _launch(exe, [])
-    return True
+_openrgb_proc = None
 
 
 def start_openrgb(exe):
-    if not exe or process_running("OpenRGB"):
+    """OpenRGB onzichtbaar als SDK-server starten (geen venster, geen tray-icoon).
+    Eigen instellingenmap in tools/, zodat een eventuele eigen OpenRGB-installatie
+    niet wordt aangeraakt."""
+    global _openrgb_proc
+    if not exe or os.name != "nt":
         return False
-    _launch(exe, ["--server", "--startminimized"])
+    if _openrgb_proc and _openrgb_proc.poll() is None:
+        return False
+    stop_own_processes("OpenRGB")          # oude zichtbare instantie van ons
+    if process_running("OpenRGB"):         # gebruiker draait zelf OpenRGB: daarmee verbinden
+        return False
+    cfg_dir = os.path.join(config.TOOLS_DIR, "openrgb-config")
+    os.makedirs(cfg_dir, exist_ok=True)
+    args = [exe, "--server", "--config", cfg_dir, "--noautoconnect"]
+    si = subprocess.STARTUPINFO()
+    si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    si.wShowWindow = 0
+    _openrgb_proc = subprocess.Popen(args, cwd=os.path.dirname(exe), creationflags=NOWIN,
+                                     startupinfo=si, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return True
 
 
-def _launch(exe, args):
-    """Start als administrator als wij dat ook zijn (dan erft het), anders via UAC."""
-    if os.name != "nt":
-        return
-    if is_admin():
-        subprocess.Popen([exe] + args, cwd=os.path.dirname(exe), creationflags=NOWIN)
-    else:
-        import ctypes
-        ctypes.windll.shell32.ShellExecuteW(None, "runas", exe, " ".join(args),
-                                            os.path.dirname(exe), 7)  # 7 = geminimaliseerd
-
-
-def wait_for_lhm(url, seconds=20):
-    end = time.time() + seconds
-    while time.time() < end:
+def stop_openrgb():
+    global _openrgb_proc
+    p = _openrgb_proc
+    _openrgb_proc = None
+    if p and p.poll() is None:
         try:
-            with urllib.request.urlopen(url, timeout=2):
-                return True
+            p.terminate()
+            p.wait(5)
         except Exception:
-            time.sleep(1)
-    return False
+            try:
+                p.kill()
+            except Exception:
+                pass
+
+
+def download_pawnio(log=print):
+    """PawnIO-driver (ondertekend, open source) stil installeren."""
+    exe = os.path.join(config.TOOLS_DIR, "PawnIO_setup.exe")
+    if not os.path.isfile(exe):
+        api = "https://api.github.com/repos/namazso/PawnIO.Setup/releases/latest"
+        req = urllib.request.Request(api, headers={"User-Agent": "TempRGB"})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            rel = json.loads(r.read().decode())
+        url = next((a["browser_download_url"] for a in rel.get("assets", [])
+                    if a["name"].lower() == "pawnio_setup.exe"), None)
+        if not url:
+            raise RuntimeError("PawnIO_setup.exe niet gevonden in de release")
+        os.makedirs(config.TOOLS_DIR, exist_ok=True)
+        _download(url, exe, log)
+    return install_pawnio(exe, log)
+
+
+def install_pawnio(exe, log=print):
+    log("PawnIO-driver installeren (stil)…")
+    r = subprocess.run([exe, "-install", "-silent"], capture_output=True, text=True, creationflags=NOWIN,
+                       timeout=180)
+    ok = pawnio_installed()
+    log("  PawnIO " + ("geïnstalleerd" if ok else f"mislukt (code {r.returncode})"))
+    return ok
 
 
 # ------------------------------------------------------------------ RGB koppelen

@@ -45,7 +45,15 @@ maar alles wat OpenRGB en LibreHardwareMonitor kennen werkt ook.
 - Handmatige besturing van elk regelkanaal, fan-veiligheden uitschakelbaar, volledige NVML-bereiken, vaste GPU-klokken
 - Volledig hardwarerapport als JSON
 
-## Installeren
+## Standalone versie
+
+`build.bat` (of `python build.py`) maakt `dist/TempRGB-portable.zip`: één map met `TempRGB.exe`, zonder
+dat Python, LibreHardwareMonitor of OpenRGB los geïnstalleerd hoeven te zijn. Sensoren en fans komen uit de
+ingebouwde LibreHardwareMonitorLib, RGB uit een onzichtbare OpenRGB-server, FPS uit PresentMon. Alleen de
+PawnIO-driver wordt bij de eerste start aangeboden (één klik). Via GitHub Actions ("Standalone bouwen")
+kan de zip ook online gebouwd worden.
+
+## Installeren (vanuit de broncode)
 
 1. Python 3.12+ (in PATH)
 2. Dubbelklik `install.bat`

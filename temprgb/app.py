@@ -22,7 +22,7 @@ from .tabs import AdvancedTab, FansTab, TuningTab
 from .fps import FpsMonitor
 from .overlay import Overlay
 from .rgb import DEFAULT_STOPS, EFFECTS, STOP_NAMES, ZONE_EFFECTS, RgbEngine, temp_color
-from .sensors import SensorReader, auto_select
+from .sensors import LibSensorReader, auto_select
 
 # ------------------------------------------------------------------ hulpjes
 
@@ -95,8 +95,11 @@ def set_autostart(enable):
     if os.name != "nt":
         return False, "alleen op Windows"
     if enable:
-        exe = sys.executable.replace("python.exe", "pythonw.exe")
-        cmd = f'"{exe}" "{os.path.join(config.BASE_DIR, "TempRGB.pyw")}" --tray'
+        if getattr(sys, "frozen", False):
+            cmd = f'"{sys.executable}" --tray'
+        else:
+            exe = sys.executable.replace("python.exe", "pythonw.exe")
+            cmd = f'"{exe}" "{os.path.join(config.BASE_DIR, "TempRGB.pyw")}" --tray'
         r = subprocess.run(["schtasks", "/Create", "/TN", "TempRGB", "/TR", cmd, "/SC", "ONLOGON",
                             "/RL", "HIGHEST", "/F"], capture_output=True, text=True,
                            creationflags=hwscan.NOWIN)
@@ -141,9 +144,9 @@ class ScanWorker(QObject):
     log = Signal(str)
     done = Signal(dict)
 
-    def __init__(self, cfg, install=False, start_tools=True):
+    def __init__(self, cfg, install=False, start_tools=True, hw=None):
         super().__init__()
-        self.cfg, self.install, self.start_tools = cfg, install, start_tools
+        self.cfg, self.install, self.start_tools, self.hw = cfg, install, start_tools, hw
 
     def run(self):
         res = {}
@@ -170,47 +173,42 @@ class ScanWorker(QObject):
             for c in conf:
                 self.log.emit(f"  ⚠ draait: {c} — kan met de RGB-aansturing vechten")
 
-            self.log.emit("Hulptools zoeken…")
+            self.log.emit("Onderdelen controleren…")
             tools = hwscan.find_all_tools(self.cfg["paths"])
+            pawn = hwscan.pawnio_installed()
             if self.install:
-                if not hwscan.pawnio_installed():
-                    hwscan.winget_install("pawnio", self.log.emit)
-                if not tools["lhm"]:
+                if not pawn:
+                    bundled = os.path.join(config.TOOLS_DIR, "PawnIO_setup.exe")
                     try:
-                        hwscan.download_lhm(self.log.emit)
+                        pawn = (hwscan.install_pawnio(bundled, self.log.emit) if os.path.isfile(bundled)
+                                else hwscan.download_pawnio(self.log.emit))
                     except Exception as e:
-                        self.log.emit(f"  LibreHardwareMonitor download mislukt: {e}")
-                if not tools["openrgb"]:
-                    try:
-                        hwscan.download_openrgb(self.log.emit)
-                    except Exception as e:
-                        self.log.emit(f"  OpenRGB download mislukt: {e}")
-                if not tools["presentmon"]:
-                    try:
-                        hwscan.download_presentmon(self.log.emit)
-                    except Exception as e:
-                        self.log.emit(f"  PresentMon download mislukt: {e}")
+                        self.log.emit(f"  PawnIO mislukt: {e}")
+                for kind, fn, nice in (("lhm", hwscan.download_lhm, "Sensorbibliotheek"),
+                                       ("openrgb", hwscan.download_openrgb, "RGB-module (OpenRGB)"),
+                                       ("presentmon", hwscan.download_presentmon, "FPS-module (PresentMon)")):
+                    if not tools[kind]:
+                        try:
+                            fn(self.log.emit)
+                        except Exception as e:
+                            self.log.emit(f"  {nice} download mislukt: {e}")
                 tools = hwscan.find_all_tools(self.cfg["paths"])
-            for k, nice in (("lhm", "LibreHardwareMonitor"), ("openrgb", "OpenRGB"),
-                            ("presentmon", "PresentMon")):
-                self.log.emit(f"  {nice}: {tools[k] or 'NIET gevonden'}")
+            from .hwcontrol import lhm_dir
+            self.log.emit(f"  Driver (PawnIO): {'OK' if pawn else 'ONTBREEKT – klik op Ontbrekende onderdelen installeren'}")
+            self.log.emit(f"  Sensoren: {'ingebouwd' if lhm_dir() else 'bibliotheek ontbreekt'}")
+            self.log.emit(f"  RGB: {'ingebouwd' if tools['openrgb'] else 'module ontbreekt'}")
+            self.log.emit(f"  FPS: {'ingebouwd' if tools['presentmon'] else 'module ontbreekt'}")
             res["tools"] = tools
-
-            if self.start_tools:
-                port = 8085
-                try:
-                    port = int(self.cfg["paths"]["lhm_url"].split(":")[2].split("/")[0])
-                except Exception:
-                    pass
-                if tools["lhm"] and hwscan.start_lhm(tools["lhm"], port):
-                    self.log.emit("  LibreHardwareMonitor gestart (webserver aan, in tray)")
-                if tools["openrgb"] and hwscan.start_openrgb(tools["openrgb"]):
-                    self.log.emit("  OpenRGB gestart met SDK-server (eerste keer scant hij ~10 s)")
-                if tools["lhm"]:
-                    self.log.emit("Wachten op sensordata…")
-                    ok = hwscan.wait_for_lhm(self.cfg["paths"]["lhm_url"], 25)
-                    self.log.emit("  sensoren bereikbaar" if ok else
-                                  "  geen data: zet in LHM 'Options → Remote Web Server → Run' aan")
+            res["pawnio"] = pawn
+            if tools["openrgb"] and hwscan.start_openrgb(tools["openrgb"]):
+                self.log.emit("  RGB-module gestart op de achtergrond (eerste keer zoekt hij ~10 s)")
+            if self.hw is not None:
+                if not self.hw.ok and lhm_dir() and not self.hw.is_alive():
+                    self.log.emit("  sensoren worden na een herstart van TempRGB geladen")
+                else:
+                    self.hw.ready.wait(20)
+                    self.log.emit(f"  sensoren: {len(self.hw.sensors)} gevonden" if self.hw.ok
+                                  else f"  sensoren: {self.hw.status}")
             res["ok"] = True
         except Exception as e:
             self.log.emit(f"FOUT: {e}")
@@ -286,7 +284,7 @@ class MainWindow(QMainWindow):
         a1 = QAction("Overlay tonen", m, checkable=True)
         a1.setChecked(self.cfg["overlay"]["enabled"])
         a1.toggled.connect(lambda b: self.app.set_overlay_visible(b))
-        a2 = QAction("OpenRGB / LibreHardwareMonitor zelf starten", m, checkable=True)
+        a2 = QAction("RGB-module automatisch starten", m, checkable=True)
         a2.setChecked(self.cfg["paths"].get("start_tools", True))
         a2.toggled.connect(lambda b: self.chk_start_tools.setChecked(b))
         a3 = QAction("Starten bij aanmelden", m, checkable=True)
@@ -315,7 +313,7 @@ class MainWindow(QMainWindow):
         b1.setMinimumHeight(42)
         T.glow(b1, radius=22, strength=120, corner=7)
         b1.clicked.connect(lambda: self.app.run_scan(install=False, relink=True))
-        b2 = QPushButton("Ontbrekende tools installeren + scan")
+        b2 = QPushButton("Ontbrekende onderdelen installeren")
         b2.setIcon(T.icon("link"))
         b2.setMinimumHeight(42)
         T.glow(b2, radius=22, strength=120, corner=7)
@@ -330,7 +328,7 @@ class MainWindow(QMainWindow):
         row.addWidget(b3)
         row.addStretch()
         v.addLayout(row)
-        self.chk_start_tools = QCheckBox("OpenRGB en LibreHardwareMonitor automatisch starten als ze niet draaien")
+        self.chk_start_tools = QCheckBox("RGB-module automatisch op de achtergrond starten")
         self.chk_start_tools.setChecked(self.cfg["paths"].get("start_tools", True))
         self.chk_start_tools.toggled.connect(lambda b: self._set(self.cfg["paths"], "start_tools", b))
         v.addWidget(self.chk_start_tools)
@@ -353,13 +351,13 @@ class MainWindow(QMainWindow):
 
     def _ask_install(self):
         r = QMessageBox.question(
-            self, "Tools installeren",
-            "Ontbrekende tools worden geïnstalleerd:\n\n"
-            "• OpenRGB 1.x portable (openrgb.org / Codeberg, GPL) naar de map tools\\\n"
-            "• LibreHardwareMonitor portable (GitHub, MPL) naar de map tools\\\n"
-            "• PawnIO-driver als die nog ontbreekt (winget)\n"
-            "• PresentMon console-exe van Intel (GitHub, MIT) naar de map tools\\\n\n"
-            "Hiermee ga je akkoord met de licenties van deze pakketten. Doorgaan?")
+            self, "Onderdelen installeren",
+            "TempRGB haalt de ontbrekende onderdelen op en zet ze in de map tools\\:\n\n"
+            "• PawnIO-driver (ondertekend, open source) – nodig voor sensoren, fans en RAM-RGB\n"
+            "• Sensorbibliotheek (LibreHardwareMonitorLib, MPL-2.0)\n"
+            "• RGB-module (OpenRGB, GPL-2.0) – draait onzichtbaar op de achtergrond\n"
+            "• FPS-module (Intel PresentMon, MIT)\n\n"
+            "Hiermee ga je akkoord met de licenties van deze onderdelen. Doorgaan?")
         if r == QMessageBox.Yes:
             self.app.run_scan(install=True, relink=True)
 
@@ -386,10 +384,12 @@ class MainWindow(QMainWindow):
             if not any(name == rgb_names.get(t) for t in ("MOTHERBOARD", "GPU", "DRAM")):
                 QTreeWidgetItem(self.links, ["RGB extra", name, what])
         n_sel = len(self.cfg["overlay"]["sensors"])
-        QTreeWidgetItem(self.links, ["Sensoren", tools.get("lhm") or "LibreHardwareMonitor ontbreekt",
+        QTreeWidgetItem(self.links, ["Sensoren", "ingebouwd" if self.app.hw.ok else "bibliotheek ontbreekt",
                                      f"{n_sel} sensoren in de overlay" if self.app.sensors.ok
                                      else "geen data: " + self.app.sensors.error[:60]])
-        QTreeWidgetItem(self.links, ["FPS", tools.get("presentmon") or "PresentMon ontbreekt",
+        QTreeWidgetItem(self.links, ["Driver", "PawnIO", "OK" if res.get("pawnio") else
+                                     "ontbreekt: klik op 'Ontbrekende onderdelen installeren'"])
+        QTreeWidgetItem(self.links, ["FPS", "ingebouwd" if tools.get("presentmon") else "module ontbreekt",
                                      self.app.fps.status if self.app.fps else "—"])
         for c in res.get("conflicts", []):
             QTreeWidgetItem(self.links, ["⚠ Conflict", c,
@@ -991,15 +991,15 @@ class TempRGBApp(QObject):
         self.cfg = config.load()
         self.icon = make_icon()
         qapp.setWindowIcon(self.icon)
-        self.sensors = SensorReader(self.cfg["paths"]["lhm_url"],
-                                    self.cfg["overlay"]["update_ms"] / 1000)
-        self.sensors.start()
+        threading.Thread(target=lambda: hwscan.stop_own_processes("LibreHardwareMonitor"),
+                         daemon=True).start()   # programma van oudere TempRGB-versies niet meer nodig
+        self.hw = LhmBackend()
+        self.hw.start()
+        self.sensors = LibSensorReader(self.hw)
         self.fps = None
         self._start_fps(hwscan.find_tool("presentmon", self.cfg["paths"].get("presentmon_exe", "")))
         self.rgb = RgbEngine(self.cfg["rgb"], self.sensors.get)
         self.rgb.start()
-        self.hw = LhmBackend()
-        self.hw.start()
         self.fans = FanEngine(self.hw, self.cfg["fans"], self.sensors.get)
         self.fans.start()
         self.gpu = GpuTuner()
@@ -1050,14 +1050,26 @@ class TempRGBApp(QObject):
         self._scanning = True
         if not quiet:
             self.win.add_log("────────── HW-scan ──────────")
-        worker = ScanWorker(self.cfg, install, self.cfg["paths"].get("start_tools", True))
+        worker = ScanWorker(self.cfg, install, True, self.hw)
         worker.log.connect(self.win.add_log)
         worker.done.connect(lambda res: self._scan_done(res, relink))
         self._worker = worker
         threading.Thread(target=worker.run, daemon=True).start()
 
+    def restart_hw_if_needed(self):
+        """Na het installeren van de sensorbibliotheek de ingebouwde bron (her)starten."""
+        from .hwcontrol import lhm_dir
+        if self.hw.ok or self.hw.is_alive() or not lhm_dir():
+            return
+        self.hw = LhmBackend()
+        self.hw.start()
+        self.sensors.backend = self.hw
+        self.fans.backend = self.hw
+        self.win.add_log("Sensorbibliotheek geladen.")
+
     def _scan_done(self, res, relink):
         self._scanning = False
+        self.restart_hw_if_needed()
         self._last_scan = res
         tools = res.get("tools") or {}
         if tools.get("openrgb"):
@@ -1078,6 +1090,15 @@ class TempRGBApp(QObject):
             QTimer.singleShot(4000, self.auto_link_rgb)
         self.win.show_links(res)
         QTimer.singleShot(13000, lambda: self.win.show_links(res))
+        if res.get("ok") and res.get("pawnio") is False and not getattr(self, "_asked_pawnio", False):
+            self._asked_pawnio = True
+            r = QMessageBox.question(
+                self.win, "Driver nodig",
+                "Voor sensoren, fans en geheugen-RGB heeft TempRGB de PawnIO-driver nodig "
+                "(ondertekend, open source; dezelfde die LibreHardwareMonitor en OpenRGB gebruiken).\n\n"
+                "Nu installeren?")
+            if r == QMessageBox.Yes:
+                QTimer.singleShot(100, lambda: self.run_scan(install=True, relink=True))
         config.save(self.cfg)
 
     def _first_link(self):
@@ -1212,6 +1233,7 @@ class TempRGBApp(QObject):
         if self.fps:
             self.fps.stop()
         self.rgb.stop()
+        hwscan.stop_openrgb()
         if self.tray:
             self.tray.hide()
         self.qapp.quit()
@@ -1219,8 +1241,8 @@ class TempRGBApp(QObject):
 
 def relaunch_as_admin():
     """Herstart met UAC als we geen admin zijn. True = nieuwe instantie gestart."""
-    if os.name != "nt" or hwscan.is_admin() or "--no-admin" in sys.argv:
-        return False
+    if os.name != "nt" or hwscan.is_admin() or "--no-admin" in sys.argv or getattr(sys, "frozen", False):
+        return False  # de .exe vraagt zelf om adminrechten (manifest)
     import ctypes
     exe = sys.executable
     if exe.lower().endswith("python.exe") and "--debug" not in sys.argv:

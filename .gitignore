@@ -6,3 +6,5 @@ __pycache__/
 *.pyc
 temprgb.log*
 install_log.txt
+build/
+dist/

@@ -142,7 +142,7 @@ _DEFAULT_RULES = [
     (r"cpu", r"Power", r"^(CPU Package|Package)$", "CPU power"),
     (r"memory|ram|dimm", r"Temperature", r"^(?!.*(Limit|Critical|Warning|Threshold|Resolution|Low|High)).*$", "RAM temp"),
     (r"^(ram|memory)$", r"Load", r"^Memory$", "RAM gebruik"),
-    (r"lpc|mainboard|chip", r"Temperature", r"(VRM|Motherboard|System)", "Moederbord"),
+    (r"lpc|mainboard|chip|superio|motherboard", r"Temperature", r"(VRM|Motherboard|System)", "Moederbord"),
 ]
 
 
@@ -172,3 +172,55 @@ def auto_select(sensors):
                 if not label.startswith("RAM temp"):
                     break
     return chosen
+
+
+# ---------- ingebouwde bron: LibreHardwareMonitorLib in TempRGB zelf ----------
+
+UNITS = {"Temperature": "°C", "Clock": "MHz", "Load": "%", "Control": "%", "Level": "%", "Fan": "RPM",
+         "Power": "W", "Voltage": "V", "Current": "A", "Data": "GB", "SmallData": "MB", "Frequency": "Hz",
+         "Throughput": "B/s", "Flow": "L/h", "Energy": "mWh", "Noise": "dBA", "TimeSpan": "s",
+         "Factor": "", "Humidity": "%", "Conductivity": "µS/cm"}
+
+
+class LibSensorReader:
+    """Zelfde interface als SensorReader, maar leest uit de ingebouwde LhmBackend
+    (geen LibreHardwareMonitor-programma of webserver nodig)."""
+
+    def __init__(self, backend):
+        self.backend = backend
+        self._cache_src = None
+        self._cache = {}
+
+    @property
+    def ok(self):
+        return self.backend.ok and bool(self.backend.sensors)
+
+    @property
+    def error(self):
+        return "" if self.ok else self.backend.status
+
+    @property
+    def sensors(self):
+        src = self.backend.sensors
+        if src is not self._cache_src:      # backend vervangt de dict elke seconde
+            out = {}
+            for hs in src.values():
+                if hs.value is None:
+                    continue
+                unit = UNITS.get(hs.type, "")
+                v = hs.value
+                txt = f"{v:.1f} {unit}".strip() if unit != "RPM" else f"{v:.0f} RPM"
+                s = Sensor(hs.id, hs.hardware, hs.hw_type, hs.type, hs.name, txt)
+                s.value, s.unit = v, unit
+                out[hs.id] = s
+            self._cache, self._cache_src = out, src
+        return self._cache
+
+    def get(self, sid):
+        return self.sensors.get(sid)
+
+    def start(self):
+        pass
+
+    def stop(self):
+        pass

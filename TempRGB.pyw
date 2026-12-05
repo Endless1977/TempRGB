@@ -10,7 +10,9 @@ import traceback
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-LOG_PATH = os.path.join(HERE, "temprgb.log")
+# als .exe (PyInstaller) staat het log naast TempRGB.exe
+LOG_DIR = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else HERE
+LOG_PATH = os.path.join(LOG_DIR, "temprgb.log")
 
 
 class _Tee:
