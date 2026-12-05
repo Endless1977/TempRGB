@@ -32,8 +32,8 @@ QTabBar::tab {{
     background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #0E2346, stop:1 #081733);
     border: 1px solid {BORDER}; border-bottom: none;
     border-top-left-radius: 10px; border-top-right-radius: 10px;
-    padding: 10px 34px 10px 16px; margin-right: 6px; min-width: 120px;
-    font-size: 12pt; color: {TEXT};
+    padding: 9px 18px 9px 12px; margin-right: 5px;
+    font-size: 11pt; color: {TEXT};
 }}
 QTabBar::tab:selected {{
     background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #1673D6, stop:1 #0A3E86);

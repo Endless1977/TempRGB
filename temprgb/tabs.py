@@ -985,3 +985,155 @@ class AdvancedTab(QWidget):
         with open(path, "w", encoding="utf-8") as f:
             json.dump(rep, f, indent=2, ensure_ascii=False, default=str)
         self.note.setText(f"Opgeslagen: {path}")
+
+
+# ================================================================== handleidingen
+
+class ManualsTab(QWidget):
+    """Handleidingen bij de gevonden hardware: automatisch (ASUS ROG / MSI) of via 'Online zoeken'."""
+
+    def __init__(self, app):
+        super().__init__()
+        from . import manuals
+        self.m = manuals
+        self.app = app
+        self.comps = []
+        v = QVBoxLayout(self)
+        v.setContentsMargins(6, 14, 6, 6)
+        top = QHBoxLayout()
+        b_all = QPushButton("Alles downloaden")
+        b_all.setIcon(T.icon("refresh"))
+        b_all.setMinimumHeight(42)
+        b_all.clicked.connect(lambda: self.download_all())
+        T.glow(b_all, radius=22, strength=120, corner=7)
+        b_open = QPushButton("Map met handleidingen openen")
+        b_open.setIcon(T.icon("screen"))
+        b_open.setMinimumHeight(42)
+        b_open.clicked.connect(lambda: self._open(manuals.ROOT))
+        self.auto = QCheckBox("Na elke HW-scan automatisch downloaden")
+        self.auto.setChecked(app.cfg.setdefault("manuals", {}).get("auto", True))
+        self.auto.toggled.connect(lambda b: (app.cfg["manuals"].__setitem__("auto", b), app.save_later()))
+        top.addWidget(b_all)
+        top.addWidget(b_open)
+        top.addWidget(self.auto)
+        top.addStretch()
+        v.addLayout(top)
+        panel = QFrame()
+        panel.setObjectName("panel")
+        T.glow(panel, radius=40, strength=190)
+        pl = QVBoxLayout(panel)
+        pl.setContentsMargins(6, 6, 6, 6)
+        self.table = QTreeWidget()
+        self.table.setStyleSheet("QTreeWidget { border: none; background: transparent; }")
+        self.table.setHeaderLabels(["Onderdeel", "Model (dubbelklik om aan te passen)", "Status", ""])
+        self.table.setRootIsDecorated(False)
+        self.table.setIconSize(QSize(22, 22))
+        hdr = self.table.header()
+        hdr.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        hdr.setSectionResizeMode(1, QHeaderView.Stretch)
+        hdr.setSectionResizeMode(2, QHeaderView.Stretch)
+        hdr.setSectionResizeMode(3, QHeaderView.Fixed)
+        self.table.setColumnWidth(3, 330)
+        self.table.itemChanged.connect(self._model_edited)
+        pl.addWidget(self.table)
+        v.addWidget(panel, 1)
+        self.info = T.InfoBox()
+        self.info.setText("Automatisch downloaden kan bij ASUS ROG en MSI (officiële supportgegevens). Voor andere "
+                          "onderdelen opent 'Online zoeken' de supportpagina van de fabrikant. Klopt een modelnaam "
+                          "niet precies, pas hem dan aan en klik op Downloaden.")
+        v.addWidget(self.info)
+        self._status = {}
+        self.refresh_list()
+
+    _ICONS = {"Moederbord": "chip", "Processor": "chip", "Videokaart": "gpu", "Geheugen": "ram",
+              "Monitor": "monitor", "Opslag": "leds"}
+
+    def refresh_list(self):
+        scan = getattr(self.app, "_last_scan", None) or {}
+        hw = scan.get("hw") or {}
+        overrides = self.app.cfg.setdefault("manuals", {}).setdefault("models", {})
+        self.comps = self.m.components(hw) if hw else []
+        for c in self.comps:
+            if c["key"] in overrides:
+                c["model"] = overrides[c["key"]]
+        self.table.blockSignals(True)
+        self.table.clear()
+        for i, c in enumerate(self.comps):
+            n = self.m.existing(c)
+            st = self._status.get(c["key"]) or (f"{n} document(en) aanwezig" if n else "nog niet gedownload")
+            it = QTreeWidgetItem(self.table, [c["kind"], c["model"], st, ""])
+            it.setIcon(0, T.icon(self._ICONS.get(c["kind"], "info")))
+            it.setFlags(it.flags() | Qt.ItemIsEditable)
+            it.setData(0, Qt.UserRole, i)
+            w = QWidget()
+            h = QHBoxLayout(w)
+            h.setContentsMargins(2, 2, 2, 2)
+            for text, fn in (("Downloaden", lambda _=False, k=i: self.download_one(k)),
+                             ("Map", lambda _=False, k=i: self._open(self.m.folder(self.comps[k]))),
+                             ("Online zoeken", lambda _=False, k=i: self._open_url(self.m.support_url(self.comps[k])))):
+                b = QPushButton(text)
+                b.setStyleSheet("QPushButton { padding: 4px 10px; }")
+                b.clicked.connect(fn)
+                h.addWidget(b)
+            self.table.setItemWidget(it, 3, w)
+        if not self.comps:
+            QTreeWidgetItem(self.table, ["—", "Doe eerst een HW-scan", "", ""])
+        self.table.blockSignals(False)
+
+    def _model_edited(self, item, col):
+        if col != 1:
+            return
+        i = item.data(0, Qt.UserRole)
+        if i is None:
+            return
+        c = self.comps[i]
+        c["model"] = item.text(1).strip()
+        self.app.cfg["manuals"]["models"][c["key"]] = c["model"]
+        self.app.save_later()
+
+    def _set_status(self, key, text):
+        self._status[key] = text
+        for j in range(self.table.topLevelItemCount()):
+            it = self.table.topLevelItem(j)
+            i = it.data(0, Qt.UserRole)
+            if i is not None and self.comps[i]["key"] == key:
+                it.setText(2, text)
+
+    def _run(self, comps):
+        import threading
+
+        def work():
+            for c in comps:
+                self._post(c["key"], "bezig…")
+                try:
+                    n, msg, _d = self.m.download(c, log=lambda s: print("[handleiding] " + s))
+                except Exception as e:
+                    msg = f"mislukt: {e}"
+                print(f"[handleiding] {c['label']}: {msg}")
+                self._post(c["key"], msg)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _post(self, key, text):
+        # statusupdate veilig naar de GUI-thread sturen
+        self.app.call_in_gui(lambda: self._set_status(key, text))
+
+    def download_one(self, i):
+        self._run([self.comps[i]])
+
+    def download_all(self, only_new=False):
+        if not self.comps:
+            self.refresh_list()
+        todo = [c for c in self.comps if not (only_new and self.m.existing(c))]
+        if todo:
+            self._run(todo)
+
+    def _open(self, path):
+        os.makedirs(path, exist_ok=True)
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+        QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+
+    def _open_url(self, url):
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+        QDesktopServices.openUrl(QUrl(url))

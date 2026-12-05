@@ -18,7 +18,7 @@ from . import config, hwscan
 from . import theme as T
 from .hwcontrol import FanEngine, LhmBackend
 from .tuning import GpuTuner
-from .tabs import AdvancedTab, FansTab, TuningTab
+from .tabs import AdvancedTab, FansTab, ManualsTab, TuningTab
 from .fps import FpsMonitor
 from .overlay import Overlay
 from .rgb import DEFAULT_STOPS, EFFECTS, STOP_NAMES, ZONE_EFFECTS, RgbEngine, temp_color
@@ -231,7 +231,7 @@ class MainWindow(QMainWindow):
         rv = QVBoxLayout(root)
         rv.setContentsMargins(14, 12, 14, 6)
         tabs = QTabWidget()
-        tabs.setIconSize(QSize(30, 30))
+        tabs.setIconSize(QSize(26, 26))
         tabs.addTab(self._build_scan_tab(), T.icon("home"), "HW-Scan")
         tabs.addTab(self._build_overlay_tab(), T.icon("chart"), "Overlay")
         tabs.addTab(self._build_rgb_tab(), T.icon("rainbow"), "RGB")
@@ -239,6 +239,8 @@ class MainWindow(QMainWindow):
         tabs.addTab(self.fans_tab, T.icon("fan"), "Ventilatoren")
         self.tuning_tab = TuningTab(app)
         tabs.addTab(self.tuning_tab, T.icon("flame"), "Overklokken")
+        self.manuals_tab = ManualsTab(app)
+        tabs.addTab(self.manuals_tab, T.icon("info"), "Handleidingen")
         self.adv_tab = AdvancedTab(app)
         tabs.addTab(self.adv_tab, T.icon("chip_hw", "#FF6B5A"), "Geavanceerd")
         corner = QWidget()
@@ -985,8 +987,15 @@ class MainWindow(QMainWindow):
 # ------------------------------------------------------------------ applicatie
 
 class TempRGBApp(QObject):
+    _gui_call = Signal(object)
+
+    def call_in_gui(self, fn):
+        """Voer fn uit in de GUI-thread (veilig vanuit achtergrondthreads)."""
+        self._gui_call.emit(fn)
+
     def __init__(self, qapp, start_hidden=False):
         super().__init__()
+        self._gui_call.connect(lambda fn: fn())
         self.qapp = qapp
         self.cfg = config.load()
         self.icon = make_icon()
@@ -1108,6 +1117,12 @@ class TempRGBApp(QObject):
         self._scanning = False
         self._last_scan = res
         self.restart_hw_if_needed()
+        try:
+            self.win.manuals_tab.refresh_list()
+            if self.cfg.setdefault("manuals", {}).get("auto", True) and res.get("hw"):
+                self.win.manuals_tab.download_all(only_new=True)
+        except Exception as e:
+            print(f"[handleiding] {e}")
         try:
             self.win.tuning_tab.load()
         except Exception as e:

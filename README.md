@@ -57,6 +57,13 @@ uitpakken, `TempRGB.exe` starten, klaar. Python of andere programma's zijn niet 
 - **CPU** via Windows-energiebeheer: boost-modus, min./max. processorstatus
 - PBO, Curve Optimizer en EXPO/XMP horen in de BIOS; TempRGB legt dat uit maar stuurt het niet aan
 
+### Handleidingen
+![Handleidingen](docs/screenshots/8_handleidingen.png)
+
+- Na de HW-scan haalt TempRGB de handleidingen van je onderdelen op (moederbord, videokaart, monitor …) en zet ze in de map `handleidingen`
+- Automatisch bij **ASUS ROG** en **MSI** (officiële supportgegevens), in het Engels of Nederlands
+- Voor andere merken opent *Online zoeken* de supportpagina van de fabrikant; klopt een modelnaam niet, pas hem dan aan in de lijst
+
 ### Geavanceerd (met waarschuwing)
 ![Geavanceerd](docs/screenshots/6_geavanceerd.png)
 
@@ -100,6 +107,7 @@ Online bouwen kan via GitHub Actions → *Standalone bouwen*.
 | `temprgb/tuning.py` | NVIDIA NVML en Windows-energiebeheer |
 | `temprgb/fps.py` | PresentMon → FPS / frametijd / 1% low |
 | `temprgb/hwscan.py` | hardware herkennen, onderdelen downloaden/starten |
+| `temprgb/manuals.py` | handleidingen zoeken en downloaden |
 | `build.py` | standalone `TempRGB.exe` + zip bouwen |
 
 ## Licenties van ingebouwde onderdelen

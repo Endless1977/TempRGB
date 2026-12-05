@@ -82,7 +82,8 @@ def is_admin():
 # ------------------------------------------------------------------ hardware
 
 def scan_hardware():
-    hw = {"board": {}, "cpu": [], "gpu": [], "ram": [], "processes": [], "admin": is_admin()}
+    hw = {"board": {}, "cpu": [], "gpu": [], "ram": [], "monitors": [], "disks": [], "processes": [],
+          "admin": is_admin()}
     if os.name != "nt":
         return hw
     script = r"""
@@ -93,7 +94,11 @@ $c = Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOf
 $g = Get-CimInstance Win32_VideoController | Select-Object Name,DriverVersion,PNPDeviceID,AdapterRAM
 $m = Get-CimInstance Win32_PhysicalMemory | Select-Object DeviceLocator,Manufacturer,PartNumber,Capacity,ConfiguredClockSpeed
 $p = Get-Process | Select-Object -ExpandProperty ProcessName -Unique
-[pscustomobject]@{board=$b; bios=$bios; cpu=$c; gpu=$g; ram=$m; proc=$p} | ConvertTo-Json -Depth 4 -Compress
+$mon = Get-CimInstance -Namespace root\wmi -ClassName WmiMonitorID | ForEach-Object {
+  [pscustomobject]@{ maker = (($_.ManufacturerName | Where-Object { $_ -ne 0 } | ForEach-Object { [char]$_ }) -join '');
+                     model = (($_.UserFriendlyName | Where-Object { $_ -ne 0 } | ForEach-Object { [char]$_ }) -join '') } }
+$dsk = Get-CimInstance Win32_DiskDrive | Select-Object -ExpandProperty Model
+[pscustomobject]@{board=$b; bios=$bios; cpu=$c; gpu=$g; ram=$m; proc=$p; mon=$mon; dsk=$dsk} | ConvertTo-Json -Depth 4 -Compress
 """
     data = _ps(script) or {}
     b = data.get("board") or {}
@@ -120,6 +125,12 @@ $p = Get-Process | Select-Object -ExpandProperty ProcessName -Unique
                           "gb": round((r.get("Capacity") or 0) / 2**30),
                           "speed": r.get("ConfiguredClockSpeed")})
     hw["processes"] = _as_list(data.get("proc"))
+    pnp_makers = {"AUS": "ASUS", "MSI": "MSI", "GSM": "LG", "SAM": "Samsung", "DEL": "Dell", "AOC": "AOC",
+                  "BNQ": "BenQ", "GBT": "Gigabyte", "ACR": "Acer", "PHL": "Philips", "HWP": "HP", "LEN": "Lenovo",
+                  "IVM": "iiyama", "VSC": "ViewSonic", "SNY": "Sony", "XMI": "Xiaomi", "AOR": "Aorus"}
+    hw["monitors"] = [{"maker": pnp_makers.get(m.get("maker", ""), m.get("maker", "")), "model": m.get("model", "")}
+                      for m in _as_list(data.get("mon")) if m and m.get("model")]
+    hw["disks"] = [d.strip() for d in _as_list(data.get("dsk")) if d and d.strip()]
     return hw
 
 

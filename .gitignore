@@ -8,3 +8,5 @@ temprgb.log*
 install_log.txt
 build/
 dist/
+handleidingen/
+hardware_rapport.json

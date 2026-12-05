@@ -46,6 +46,7 @@ DEFAULTS = {
         "devices": {},
         "msi_override": {"enabled": False},   # eigen MSI-GPU-ledbesturing (cross-flash)                   # naam -> {"effect","color","color2","speed","brightness","hw_mode","sensor","t_min","t_max"}
     },
+    "manuals": {"auto": True, "models": {}},
     "fans": {
         "channels": {},                  # control-id -> {"mode","fixed","sensor","points","hysteresis","step"}
         "advanced_unlocked": False,
