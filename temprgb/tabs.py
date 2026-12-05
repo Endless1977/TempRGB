@@ -436,6 +436,133 @@ class ConfirmDialog(QDialog):
                          f"<b>{self.left} s</b> automatisch teruggezet.")
 
 
+class GpuCurveEditor(QWidget):
+    """Schematische spanning/klok-curve. Slepen = hele curve omhoog/omlaag (offset);
+    de oranje lijn bovenin slepen = plafond (maximale klok). Lager plafond + positieve
+    offset = undervolten: dezelfde klok bij lagere spanning."""
+
+    V_LO, V_HI = 700, 1100   # mV (schematisch)
+
+    def __init__(self, on_change):
+        super().__init__()
+        self.on_change = on_change
+        self.base = 1000
+        self.boost = 2000
+        self.offset = 0
+        self.cap = 2000
+        self.off_range = (-200, 100)
+        self._drag = None
+        self.setMinimumHeight(220)
+        self.setMouseTracking(True)
+
+    def configure(self, boost, offset, cap, off_range):
+        self.boost = max(600, boost or 2000)
+        self.base = int(self.boost * 0.5)
+        self.offset, self.cap, self.off_range = offset, cap or self.boost + 300, off_range
+        self.update()
+
+    def _clock(self, mv, with_offset=True):
+        f = max(0.0, min(1.0, (mv - self.V_LO) / (self.V_HI - self.V_LO)))
+        c = self.base + (self.boost - self.base) * f ** 0.8
+        return c + (self.offset if with_offset else 0)
+
+    def _area(self):
+        return QRectF(56, 12, self.width() - 70, self.height() - 40)
+
+    def _y_range(self):
+        return self.base - 100, self.boost + 450
+
+    def _px(self, mv, mhz):
+        a = self._area()
+        lo, hi = self._y_range()
+        return QPointF(a.left() + (mv - self.V_LO) / (self.V_HI - self.V_LO) * a.width(),
+                       a.bottom() - (mhz - lo) / (hi - lo) * a.height())
+
+    def _mhz_at(self, y):
+        a = self._area()
+        lo, hi = self._y_range()
+        return lo + (a.bottom() - y) / a.height() * (hi - lo)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        a = self._area()
+        p.fillRect(self.rect(), QColor("#061226"))
+        f = QFont(p.font())
+        f.setPointSizeF(8.5)
+        p.setFont(f)
+        lo, hi = self._y_range()
+        for mhz in range(int(lo // 250 + 1) * 250, int(hi), 250):
+            y = self._px(self.V_LO, mhz).y()
+            p.setPen(QPen(QColor("#16345E"), 1))
+            p.drawLine(QPointF(a.left(), y), QPointF(a.right(), y))
+            p.setPen(QColor(T.MUTED))
+            p.drawText(QRectF(0, y - 8, 50, 16), Qt.AlignRight | Qt.AlignVCenter, f"{mhz}")
+        for mv in range(self.V_LO, self.V_HI + 1, 50):
+            x = self._px(mv, lo).x()
+            p.setPen(QPen(QColor("#16345E"), 1))
+            p.drawLine(QPointF(x, a.top()), QPointF(x, a.bottom()))
+            p.setPen(QColor(T.MUTED))
+            p.drawText(QRectF(x - 24, a.bottom() + 4, 48, 14), Qt.AlignCenter, f"{mv/1000:.2f}V")
+        # standaardcurve (grijs)
+        path0 = QPainterPath(self._px(self.V_LO, self._clock(self.V_LO, False)))
+        for mv in range(self.V_LO, self.V_HI + 1, 10):
+            path0.lineTo(self._px(mv, self._clock(mv, False)))
+        p.setPen(QPen(QColor("#5D7393"), 1.5, Qt.DashLine))
+        p.drawPath(path0)
+        # eigen curve (offset + plafond)
+        path = QPainterPath(self._px(self.V_LO, min(self.cap, self._clock(self.V_LO))))
+        for mv in range(self.V_LO, self.V_HI + 1, 10):
+            path.lineTo(self._px(mv, min(self.cap, self._clock(mv))))
+        glow = QColor(T.ACCENT)
+        glow.setAlpha(70)
+        p.setPen(QPen(glow, 7))
+        p.drawPath(path)
+        p.setPen(QPen(QColor("#5CC4FF"), 2.4))
+        p.drawPath(path)
+        # plafond
+        yc = self._px(self.V_LO, self.cap).y()
+        p.setPen(QPen(QColor(T.ORANGE), 2, Qt.DashLine))
+        p.drawLine(QPointF(a.left(), yc), QPointF(a.right(), yc))
+        p.setPen(QColor(T.ORANGE))
+        p.drawText(QRectF(a.left() + 6, yc - 18, 220, 16), Qt.AlignLeft, f"plafond {self.cap} MHz")
+        # spanning waar het plafond bereikt wordt
+        hit = next((mv for mv in range(self.V_LO, self.V_HI + 1, 5) if self._clock(mv) >= self.cap), None)
+        if hit:
+            pt = self._px(hit, self.cap)
+            p.setBrush(QColor(T.ORANGE))
+            p.setPen(Qt.NoPen)
+            p.drawEllipse(pt, 5, 5)
+            p.setPen(QColor(T.TEXT))
+            p.drawText(QRectF(pt.x() + 8, pt.y() + 4, 200, 16), Qt.AlignLeft, f"≈ {hit/1000:.3f} V (schematisch)")
+        p.setPen(QColor(T.MUTED))
+        p.drawText(QRectF(a.right() - 260, a.bottom() - 18, 255, 16), Qt.AlignRight,
+                   f"offset {self.offset:+d} MHz · grijs = standaard")
+        p.end()
+
+    def mousePressEvent(self, e):
+        y = e.position().y()
+        self._drag = "cap" if abs(y - self._px(self.V_LO, self.cap).y()) < 10 else "offset"
+        self._start_y, self._start_off = y, self.offset
+
+    def mouseMoveEvent(self, e):
+        y = e.position().y()
+        if self._drag is None:
+            self.setCursor(Qt.SizeVerCursor if abs(y - self._px(self.V_LO, self.cap).y()) < 10 else Qt.OpenHandCursor)
+            return
+        if self._drag == "cap":
+            self.cap = int(max(self.base, min(self.boost + 400, round(self._mhz_at(y) / 15) * 15)))
+        else:
+            d = self._mhz_at(y) - self._mhz_at(self._start_y)
+            lo, hi = self.off_range
+            self.offset = int(max(lo, min(hi, round((self._start_off + d) / 15) * 15)))
+        self.update()
+        self.on_change(self.offset, self.cap)
+
+    def mouseReleaseEvent(self, _):
+        self._drag = None
+
+
 class TuningTab(QWidget):
     def __init__(self, app):
         super().__init__()
@@ -443,9 +570,28 @@ class TuningTab(QWidget):
         self.gpu = app.gpu
         v = QVBoxLayout(self)
         v.setContentsMargins(6, 14, 6, 6)
+        topbar = QHBoxLayout()
         self.banner = QLabel()
         self.banner.setWordWrap(True)
-        v.addWidget(self.banner)
+        topbar.addWidget(self.banner, 1)
+        b_def = QPushButton("Alles terug naar standaard")
+        b_def.setIcon(T.icon("refresh"))
+        b_def.setMinimumHeight(40)
+        b_def.clicked.connect(self._all_default)
+        T.glow(b_def, radius=22, strength=120, corner=7)
+        self.b_stop = QPushButton("■  NOODSTOP")
+        self.b_stop.setMinimumHeight(40)
+        self.b_stop.setStyleSheet(f"QPushButton {{ background:#7A0F0F; border:1px solid {WARN}; color:white; "
+                                  "font-weight:bold; padding:8px 22px; }} QPushButton:hover {{ background:#A01515; }}")
+        self.b_stop.clicked.connect(lambda: self.app.safety.emergency("noodstop-knop"))
+        T.glow(self.b_stop, WARN, radius=24, strength=170, corner=7)
+        topbar.addWidget(b_def)
+        topbar.addWidget(self.b_stop)
+        v.addLayout(topbar)
+        self.safety_lbl = QLabel()
+        self.safety_lbl.setWordWrap(True)
+        v.addWidget(self.safety_lbl)
+        app.safety.state_changed.connect(self._safety_text)
         row = QHBoxLayout()
 
         # ---- GPU ----
@@ -480,6 +626,37 @@ class TuningTab(QWidget):
         bl.addWidget(self.gpu_reset)
         g.addLayout(bl, 3, 0, 1, 3)
         gl.addWidget(sec)
+        sec_c = T.Section("Klokcurve: offset + plafond (slepen; oranje lijn = plafond)", "chart")
+        cl_ = QVBoxLayout(sec_c.body)
+        cl_.setContentsMargins(12, 8, 12, 10)
+        self.curve = GpuCurveEditor(self._curve_changed)
+        cl_.addWidget(self.curve)
+        cr = QHBoxLayout()
+        self.c_off = QSpinBox()
+        self.c_off.setSuffix(" MHz offset")
+        self.c_off.setSingleStep(15)
+        self.c_cap = QSpinBox()
+        self.c_cap.setRange(300, 4000)
+        self.c_cap.setSingleStep(15)
+        self.c_cap.setSuffix(" MHz plafond")
+        self.c_off.valueChanged.connect(lambda x: self._curve_spin())
+        self.c_cap.valueChanged.connect(lambda x: self._curve_spin())
+        self.c_secs = QSpinBox()
+        self.c_secs.setRange(15, 1800)
+        self.c_secs.setValue(120)
+        self.c_secs.setSuffix(" s test")
+        self.c_test = QPushButton("Curve testen")
+        self.c_test.setIcon(T.icon("flame"))
+        self.c_test.clicked.connect(self._test_curve)
+        for w_ in (self.c_off, self.c_cap, self.c_secs, self.c_test):
+            cr.addWidget(w_)
+        cl_.addLayout(cr)
+        hint = QLabel("Start de test en speel/benchmark. Te heet, of reageert de driver niet, dan gaat de "
+                      "noodstop vanzelf af: alles terug naar standaard en fans 100 %.")
+        hint.setWordWrap(True)
+        hint.setObjectName("muted")
+        cl_.addWidget(hint)
+        gl.addWidget(sec_c)
         self.gpu_live = QLabel()
         self.gpu_live.setObjectName("muted")
         gl.addWidget(self.gpu_live)
@@ -596,6 +773,13 @@ class TuningTab(QWidget):
                 sl.setValue(int(d[off_key]))
             for sl in (self.pw, self.co, self.mo):
                 self._show(sl)
+            cr = (d.get("core_range") if adv and d.get("core_range") else tuning.SAFE_CORE)
+            self.c_off.setRange(int(cr[0]), int(cr[1]))
+            off = int(d.get("core_offset") or 0)
+            boost = int(d.get("core_max") or 2000)
+            self.curve.configure(boost, off, boost + max(0, off), (int(cr[0]), int(cr[1])))
+            self._curve_changed(off, boost + max(0, off))
+            self.c_off.setEnabled(d.get("core_offset") is not None)
             notes = [f"Driver {d['driver']}. Vermogen: {d['power_min'] or '?'}–{d['power_max'] or '?'} W "
                      f"(standaard {d['power_default'] or '?'} W)."]
             if d.get("core_offset") is None:
@@ -650,6 +834,57 @@ class TuningTab(QWidget):
                 self.gpu.set_mem_offset(0, m)
             self.log.setText("Teruggezet naar de vorige waarden.")
             print("[oc] teruggezet")
+        self.load()
+
+    # ---------- curve / standaard / noodstop ----------
+    def _curve_changed(self, off, cap):
+        for sp, val in ((self.c_off, off), (self.c_cap, cap)):
+            sp.blockSignals(True)
+            sp.setValue(val)
+            sp.blockSignals(False)
+
+    def _curve_spin(self):
+        self.curve.offset, self.curve.cap = self.c_off.value(), self.c_cap.value()
+        self.curve.update()
+
+    def _safety_text(self, text):
+        red = "NOOD" in text
+        self.safety_lbl.setText(f"<span style='color:{WARN if red else T.ORANGE}; font-weight:bold'>{text}</span>")
+
+    def _all_default(self):
+        msgs = self.app.safety.reset_all()
+        self.log.setText(" · ".join(msgs))
+        self.load()
+
+    def _test_curve(self):
+        if not self.gpu.ok:
+            return
+        d = self.gpu.info(0)
+        self._before = (d["power_now"], d["core_offset"])
+        msgs = []
+        if d.get("core_offset") is not None:
+            msgs.append(self.gpu.set_core_offset(0, self.c_off.value())[1])
+        maxclk = d.get("core_max") or 99999
+        if self.c_cap.value() < maxclk + self.c_off.value():
+            ok, m = self.gpu.lock_clocks(0, min(210, self.c_cap.value()), self.c_cap.value())
+            msgs.append(m)
+        self.log.setText(" · ".join(msgs))
+        print("[oc] curve-test: " + " · ".join(msgs))
+        self.c_test.setEnabled(False)
+        self.app.safety.start_test(self.c_secs.value(), self._test_done)
+
+    def _test_done(self, ok, reason):
+        self.c_test.setEnabled(True)
+        if not ok:
+            self.log.setText(f"Test afgebroken: {reason}. Alles staat weer op standaard.")
+            self.load()
+            return
+        if ConfirmDialog(self).exec() == QDialog.Accepted:
+            self.app.oc_applied = True
+            self.log.setText("Curve behouden.")
+        else:
+            self.app.safety.reset_all()
+            self.log.setText("Teruggezet naar standaard.")
         self.load()
 
     def _reset_gpu(self):

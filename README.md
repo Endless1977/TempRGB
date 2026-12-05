@@ -54,6 +54,12 @@ uitpakken, `TempRGB.exe` starten, klaar. Python of andere programma's zijn niet 
 
 - **NVIDIA** via de officiële driver-bibliotheek (NVML): vermogenslimiet binnen de grenzen van de driver, core- en geheugen-offset.
   Elke wijziging krijgt een **15 s-test**: zonder bevestiging wordt alles teruggezet
+- **Klokcurve** (offset + plafond): sleep de hele curve omhoog en kap hem bovenaan af, de veilige manier van
+  undervolten. *Curve testen* bewaakt ondertussen de temperaturen en de driver
+- **Noodstop** (rode knop of **Ctrl+Shift+F12**, ook in een spel): alles terug naar standaard en alle fans op 100 %,
+  minstens 10 s en daarna tot de temperaturen weer binnen de grens zitten. Gaat tijdens een test vanzelf af
+  bij oververhitting of als de videokaartdriver wegvalt
+- **Alles terug naar standaard** met één knop (GPU én de oorspronkelijke Windows-energie-instellingen)
 - **CPU** via Windows-energiebeheer: boost-modus, min./max. processorstatus
 - PBO, Curve Optimizer en EXPO/XMP horen in de BIOS; TempRGB legt dat uit maar stuurt het niet aan
 
@@ -105,6 +111,7 @@ Online bouwen kan via GitHub Actions → *Standalone bouwen*.
 | `temprgb/rgb.py` | RGB-effecten, temperatuurkleuren, verbinding met de RGB-module |
 | `temprgb/msi_gpu.py` | eigen MSI-GPU-ledbesturing via NvAPI I2C |
 | `temprgb/tuning.py` | NVIDIA NVML en Windows-energiebeheer |
+| `temprgb/safety.py` | noodstop, noodkoeling en terug naar standaard |
 | `temprgb/fps.py` | PresentMon → FPS / frametijd / 1% low |
 | `temprgb/hwscan.py` | hardware herkennen, onderdelen downloaden/starten |
 | `temprgb/manuals.py` | handleidingen zoeken en downloaden |

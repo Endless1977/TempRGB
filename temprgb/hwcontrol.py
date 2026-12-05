@@ -282,6 +282,7 @@ class FanEngine(threading.Thread):
         self.cfg = cfg                  # cfg["fans"]
         self.lookup = sensor_lookup     # id -> object met .value (webreader of backend)
         self.state = {}                 # cid -> {"temp":…, "target":…, "last_ok":…}
+        self.emergency = False          # noodstop: Safety stuurt de fans zelf (100 %)
         self._halt = threading.Event()
 
     def chan_cfg(self, cid):
@@ -333,7 +334,7 @@ class FanEngine(threading.Thread):
     def run(self):
         self.backend.ready.wait(30)
         while not self._halt.is_set():
-            if self.backend.ok:
+            if self.backend.ok and not self.emergency:
                 for cid, ctrl in list(self.backend.controls.items()):
                     try:
                         target = self.compute(cid, ctrl)

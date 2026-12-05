@@ -1015,6 +1015,8 @@ class TempRGBApp(QObject):
         self.fans.start()
         self.gpu = GpuTuner()
         print(f"[gpu] {self.gpu.status}")
+        from .safety import Safety
+        self.safety = Safety(self)
         mo = self.cfg["rgb"].get("msi_override") or {}
         if mo.get("enabled"):
             QTimer.singleShot(1500, lambda: self.enable_msi_gpu(mo.get("gpu", 0), mo.get("label", "")))
@@ -1254,10 +1256,16 @@ class TempRGBApp(QObject):
 
     def _poll_hotkey(self):
         import ctypes
-        down = all(ctypes.windll.user32.GetAsyncKeyState(k) & 0x8000 for k in self._hk)
+        ks = ctypes.windll.user32.GetAsyncKeyState
+        down = all(ks(k) & 0x8000 for k in self._hk)
         if down and not self._hk_down:
             self.set_overlay_visible(not self.cfg["overlay"]["enabled"])
         self._hk_down = down
+        # noodstop: Ctrl+Shift+F12 (werkt ook in een spel op volledig scherm)
+        stop = all(ks(k) & 0x8000 for k in (0x11, 0x10, 0x7B))
+        if stop and not getattr(self, "_stop_down", False):
+            self.safety.emergency("sneltoets Ctrl+Shift+F12")
+        self._stop_down = stop
 
     # ---------- tray ----------
     def _make_tray(self):
