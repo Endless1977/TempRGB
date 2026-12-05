@@ -59,8 +59,34 @@ def _error_box(text):
         ctypes.windll.user32.MessageBoxW(None, text, "TempRGB - fout", 0x10)
 
 
+def _unblock_own_files():
+    """Windows markeert bestanden uit een gedownloade zip als 'van internet' (Zone.Identifier).
+    .NET Framework weigert dan de DLL's te laden (sensoren/fans). Voor de eigen programmamap
+    halen we die markering weg — hetzelfde als 'Blokkering opheffen' in Eigenschappen."""
+    if os.name != "nt" or not getattr(sys, "frozen", False):
+        return
+    marker = os.path.join(LOG_DIR, ".unblocked")
+    if os.path.isfile(marker):
+        return
+    n = 0
+    for root, _dirs, files in os.walk(LOG_DIR):
+        for f in files:
+            try:
+                os.remove(os.path.join(root, f) + ":Zone.Identifier")
+                n += 1
+            except OSError:
+                pass
+    print(f"blokkering opgeheven voor {n} bestanden")
+    try:
+        with open(marker, "w") as fh:
+            fh.write("ok")
+    except OSError:
+        pass
+
+
 if __name__ == "__main__":
     _open_log()
+    _unblock_own_files()
     try:
         from temprgb.app import main
         main()

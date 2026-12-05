@@ -13,6 +13,7 @@ RGB-besturing, temperatuur/FPS-overlay, fancurves en overklokken in één progra
 - Fancurves voor moederbord en videokaart, met veilige grenzen
 - Overklokken: NVIDIA via NVML (met een test van 15 seconden), CPU via Windows-energiebeheer
 - Tabblad Geavanceerd, met waarschuwing
+- **Opgelost in 0.4.2:** in de losse TempRGB.exe werkten sensoren en fans niet (Windows blokkeerde de DLL's uit de gedownloade zip)
 - **Opgelost in 0.4.1:** HW-scan stopte met 'Event object is not callable'; moederbord-RGB ontbrak soms als OpenRGB het later vond dan het geheugen; crash bij afsluiten
 - **Nieuw in 0.4.0:** tabblad Handleidingen – downloadt na de HW-scan de handleidingen van je onderdelen (automatisch bij ASUS ROG en MSI, anders via 'Online zoeken')
 - **Nieuw in 0.3.0:** eigen RGB-besturing voor MSI-videokaarten (bv. RTX 50 Vanguard), ook na een cross-flash met een BIOS van een ander merk (Geavanceerd → *Eigen GPU-ledbesturing*)
