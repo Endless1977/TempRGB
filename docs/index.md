@@ -57,6 +57,7 @@ uitpakken, `TempRGB.exe` starten, klaar. Python of andere programma's zijn niet 
 
 - **NVIDIA** via de officiële driver-bibliotheek (NVML): vermogenslimiet binnen de grenzen van de driver, core- en geheugen-offset.
   Elke wijziging krijgt een **15 s-test**: zonder bevestiging wordt alles teruggezet
+- **rgb_scan.bat** (naast TempRGB.exe): rapport + lichttest als moederbord-leds niet reageren
 - **Zonetester** (RGB-tab): laat elke aansluiting om de beurt oplichten, verberg zones die je niet gebruikt en
   zoek met de led-teller het echte aantal leds per ARGB-header
 - **Klokcurve** (offset + plafond): sleep de hele curve omhoog en kap hem bovenaan af, de veilige manier van

@@ -87,7 +87,7 @@ def assemble():
     if os.path.isdir(dst):
         shutil.rmtree(dst)
     shutil.copytree(STAGE_TOOLS, dst)
-    for f in ("README.md", "wapen.png"):
+    for f in ("README.md", "wapen.png", "rgb_scan.bat"):
         if os.path.isfile(os.path.join(HERE, f)):
             shutil.copy2(os.path.join(HERE, f), out)
     with open(os.path.join(out, "LICENTIES.txt"), "w", encoding="utf-8") as f:
