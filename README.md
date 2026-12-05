@@ -44,6 +44,9 @@ maar alles wat OpenRGB en LibreHardwareMonitor kennen werkt ook.
 - Volledige hardwareboom met álle sensoren (incl. spanningen) en min/max
 - Handmatige besturing van elk regelkanaal, fan-veiligheden uitschakelbaar, volledige NVML-bereiken, vaste GPU-klokken
 - Volledig hardwarerapport als JSON
+- Eigen RGB-besturing voor MSI-videokaarten (MSI GPU v2-chip, bv. RTX 50 Vanguard), ook als de kaart met een
+  BIOS van een ander merk is geflasht en OpenRGB hem daardoor niet meer herkent. Protocol uit OpenRGB
+  (MSIGPUv2Controller, GPL-2.0-or-later); TempRGB leest eerst of de chip echt antwoordt en schrijft anders niets.
 
 ## Standalone versie
 

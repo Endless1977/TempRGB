@@ -764,9 +764,31 @@ class AdvancedTab(QWidget):
         g2.addRow("Maximaal", self.lck_hi)
         g2.addRow("", self.lck_btn)
         l2.addWidget(sec2)
+        sec3 = T.Section("Eigen GPU-ledbesturing (MSI, ook na cross-flash)", "rainbow")
+        g3 = QFormLayout(sec3.body)
+        g3.setContentsMargins(16, 10, 16, 12)
+        self.msi_gpu = QComboBox()
+        self.msi_note = QLabel()
+        self.msi_note.setWordWrap(True)
+        self.msi_note.setObjectName("muted")
+        self.msi_chk = QCheckBox("Deze kaart aansturen als MSI-videokaart (MSI GPU v2-chip, I2C-adres 0x68)")
+        mo = app.cfg["rgb"].get("msi_override") or {}
+        self.msi_chk.setChecked(bool(mo.get("enabled")))
+        self.msi_chk.toggled.connect(self._msi_toggle)
+        self.msi_save = QPushButton("Huidige instelling opslaan op de kaart")
+        self.msi_save.clicked.connect(self._msi_save)
+        self.msi_status = QLabel()
+        self.msi_status.setWordWrap(True)
+        g3.addRow("Videokaart", self.msi_gpu)
+        g3.addRow("", self.msi_note)
+        g3.addRow("", self.msi_chk)
+        g3.addRow("", self.msi_save)
+        g3.addRow("Status", self.msi_status)
+        l2.addWidget(sec3)
         self.note = T.InfoBox()
         l2.addWidget(self.note)
         l2.addStretch()
+        QTimer.singleShot(800, self._msi_fill)
         split.addWidget(p2)
         split.setSizes([900, 520])
         v.addWidget(split, 1)
@@ -806,7 +828,7 @@ class AdvancedTab(QWidget):
     def _apply_lock_state(self):
         on = self.cfg.get("advanced_unlocked", False)
         for w in (self.nosafe, self.ctrl_slider, self.ctrl_set, self.ctrl_def, self.lck_lo, self.lck_hi,
-                  self.lck_btn):
+                  self.lck_btn, self.msi_chk, self.msi_save, self.msi_gpu):
             w.setEnabled(on)
         self.note.setText("" if on else "Vink 'Ik begrijp de risico's' aan om de besturing hier te gebruiken. "
                                         "Bekijken kan altijd.")
@@ -884,6 +906,67 @@ class AdvancedTab(QWidget):
         if ok and ConfirmDialog(self).exec() != QDialog.Accepted:
             g._set("reset", g.nv.nvmlDeviceResetGpuLockedClocks, g.handles[0])
             self.note.setText("Vaste klokken teruggezet.")
+
+    # ---------- eigen MSI-GPU-besturing ----------
+    def _msi_fill(self):
+        from .msi_gpu import list_gpus
+        gpus, err = list_gpus()
+        self.msi_gpu.clear()
+        for idx, name, _ids, note in gpus:
+            self.msi_gpu.addItem(name, idx)
+            self.msi_gpu.setItemData(self.msi_gpu.count() - 1, note, Qt.ToolTipRole)
+        mo = self.app.cfg["rgb"].get("msi_override") or {}
+        i = self.msi_gpu.findData(mo.get("gpu", 0))
+        self.msi_gpu.setCurrentIndex(max(0, i))
+        notes = [n for _i, _n, _ids, n in gpus if n]
+        self.msi_note.setText(notes[0] if notes else (err or "Gebruik dit alleen voor een MSI-kaart (bv. Vanguard) "
+                                                      "die door een andere BIOS niet meer als MSI herkend wordt."))
+        dev = self.app.msi_dev
+        self.msi_status.setText(dev.status if dev else "uit")
+        self.msi_save.setEnabled(bool(dev and dev.ready) and self.cfg.get("advanced_unlocked", False))
+
+    def _msi_toggle(self, on):
+        if not on:
+            self.app.disable_msi_gpu()
+            self.msi_status.setText("uit")
+            self.msi_save.setEnabled(False)
+            return
+        r = QMessageBox.warning(
+            self, "Eigen GPU-ledbesturing",
+            "TempRGB gaat via de I2C-bus van de videokaart met de MSI-ledchip (adres 0x68) praten, "
+            "met het protocol van OpenRGB.\n\n"
+            "Op dezelfde bus zitten ook andere chips (o.a. de spanningsregeling). TempRGB leest eerst "
+            "of er echt een MSI-ledchip antwoordt en schrijft anders niets, maar gebruik dit ALLEEN "
+            "als dit echt een MSI-kaart is (bv. een Vanguard met een andere BIOS).\n\nDoorgaan?",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        if r != QMessageBox.Yes:
+            self.msi_chk.blockSignals(True)
+            self.msi_chk.setChecked(False)
+            self.msi_chk.blockSignals(False)
+            return
+        idx = self.msi_gpu.currentData() or 0
+        ok, msg = self.app.enable_msi_gpu(idx)
+        self.msi_status.setText(msg)
+        if not ok:
+            self.msi_chk.blockSignals(True)
+            self.msi_chk.setChecked(False)
+            self.msi_chk.blockSignals(False)
+            QMessageBox.information(self, "Niet ingeschakeld", msg)
+        else:
+            self.msi_save.setEnabled(True)
+            self.note.setText("Ingeschakeld. Stel de kleur/het effect in op het RGB-tabblad. Tip: kies daar "
+                              "'Hardware-modus' voor vloeiende effecten (de kaart doet ze dan zelf).")
+
+    def _msi_save(self):
+        dev = self.app.msi_dev
+        if not dev:
+            return
+        r = QMessageBox.question(self, "Opslaan op de kaart",
+                                 "De huidige ledinstelling wordt in het geheugen van de kaart gezet, zodat hij "
+                                 "die ook zonder TempRGB toont. Doe dit niet te vaak (flashgeheugen). Doorgaan?")
+        if r == QMessageBox.Yes:
+            dev.save_to_card()
+            self.msi_status.setText("Opgeslagen op de kaart.")
 
     def _export(self):
         hw = self.app.hw

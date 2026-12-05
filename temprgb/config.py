@@ -43,7 +43,8 @@ DEFAULTS = {
         "port": 6742,
         "sync_all": False,
         "fps": 20,
-        "devices": {},                   # naam -> {"effect","color","color2","speed","brightness","hw_mode","sensor","t_min","t_max"}
+        "devices": {},
+        "msi_override": {"enabled": False},   # eigen MSI-GPU-ledbesturing (cross-flash)                   # naam -> {"effect","color","color2","speed","brightness","hw_mode","sensor","t_min","t_max"}
     },
     "fans": {
         "channels": {},                  # control-id -> {"mode","fixed","sensor","points","hysteresis","step"}

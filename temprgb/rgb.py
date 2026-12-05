@@ -246,7 +246,9 @@ class RgbEngine(threading.Thread):
         self.cfg = cfg                      # cfg["rgb"]
         self.sensor_lookup = sensor_lookup
         self.client = None
-        self.devices = []
+        self._orgb = []          # apparaten van OpenRGB
+        self.extra = []          # eigen besturingen (bv. MSI-GPU zonder OpenRGB)
+        self.hidden_gpu = False  # OpenRGB-GPU verbergen als de eigen MSI-besturing actief is
         self.status = "niet verbonden"
         self.connected = False
         self.renderer = Renderer()
@@ -256,6 +258,15 @@ class RgbEngine(threading.Thread):
         self._want_connect = threading.Event()
         if cfg.get("auto_connect", True):
             self._want_connect.set()
+
+    @property
+    def devices(self):
+        orgb = [d for d in self._orgb if not (self.hidden_gpu and d.type == "GPU")]
+        return orgb + list(self.extra)
+
+    @devices.setter
+    def devices(self, value):
+        self._orgb = list(value)
 
     # ---------- verbinding ----------
     def request_connect(self):
@@ -330,6 +341,9 @@ class RgbEngine(threading.Thread):
         zone_cfgs = [] if sync else [(z, self.dev_cfg(f"{d.name}::{z[0]}")) for z in d.zones]
         own_zones = [(z, c) for z, c in zone_cfgs if c["effect"] != FOLLOW]
 
+        if hasattr(d, "brightness"):          # eigen besturing met hardware-helderheid/-snelheid
+            d.brightness = max(1, min(5, round(dc.get("brightness", 100) / 20)))
+            d.speed = 0 if dc.get("speed", 50) < 35 else 2 if dc.get("speed", 50) > 80 else 1
         if dc["effect"] == "Hardware-modus" and not own_zones:
             if dc.get("hw_mode") and d._mode != dc["hw_mode"].lower():
                 d.ensure_mode(dc["hw_mode"])
@@ -362,11 +376,20 @@ class RgbEngine(threading.Thread):
                 if self._want_connect.is_set() and time.monotonic() >= next_retry:
                     if not self._connect():
                         next_retry = time.monotonic() + 5
-                self._stop.wait(0.5)
+                if self.extra:
+                    now = time.monotonic()
+                    dt, last = min(0.5, now - last), now
+                    try:
+                        with self._lock:
+                            for d in list(self.extra):
+                                self._render_device(d, now - t0, dt)
+                    except Exception as e:
+                        self.status = f"effectfout: {e}"
+                self._stop.wait(0.2)
                 continue
             fps = max(2, min(60, int(self.cfg.get("fps", 20))))
             now = time.monotonic()
-            if not self.devices and now >= next_retry:
+            if not self._orgb and now >= next_retry:
                 # OpenRGB is nog apparaten aan het zoeken: af en toe opnieuw vragen
                 self.rescan()
                 self.status = (f"verbonden, {len(self.devices)} apparaten" if self.devices

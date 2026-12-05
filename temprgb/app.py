@@ -924,7 +924,7 @@ class MainWindow(QMainWindow):
         if not k:
             return
         self.app.rgb.dev_cfg(k)[key] = val
-        if key in ("effect", "hw_mode"):
+        if key in ("effect", "hw_mode", "color", "color2", "brightness", "speed"):
             self.app.rgb.apply_now()
             self._update_tree_effects()
         self.app.save_later()
@@ -996,6 +996,7 @@ class TempRGBApp(QObject):
         self.hw = LhmBackend()
         self.hw.start()
         self.sensors = LibSensorReader(self.hw)
+        self.msi_dev = None
         self.fps = None
         self._start_fps(hwscan.find_tool("presentmon", self.cfg["paths"].get("presentmon_exe", "")))
         self.rgb = RgbEngine(self.cfg["rgb"], self.sensors.get)
@@ -1004,6 +1005,9 @@ class TempRGBApp(QObject):
         self.fans.start()
         self.gpu = GpuTuner()
         print(f"[gpu] {self.gpu.status}")
+        mo = self.cfg["rgb"].get("msi_override") or {}
+        if mo.get("enabled"):
+            QTimer.singleShot(1500, lambda: self.enable_msi_gpu(mo.get("gpu", 0), mo.get("label", "")))
         self.overlay = Overlay(self.cfg["overlay"], self.overlay_rows)
         self.win = MainWindow(self)
         self.tray = None
@@ -1055,6 +1059,39 @@ class TempRGBApp(QObject):
         worker.done.connect(lambda res: self._scan_done(res, relink))
         self._worker = worker
         threading.Thread(target=worker.run, daemon=True).start()
+
+    # ---------- eigen MSI-GPU-ledbesturing ----------
+    def enable_msi_gpu(self, idx, label=""):
+        """Maakt de eigen MSI-besturing aan en controleert eerst of de chip er echt is.
+        Geeft (ok, melding)."""
+        from .msi_gpu import MsiGpuDevice
+        self.disable_msi_gpu(save=False)
+        dev = MsiGpuDevice(idx, label or f"MSI-videokaart (GPU {idx}, eigen besturing)")
+        ok = dev.probe()
+        print(f"[msi-gpu] {dev.status}")
+        if not ok:
+            dev.stop()
+            return False, dev.status
+        self.msi_dev = dev
+        self.rgb.extra = [dev]
+        self.rgb.hidden_gpu = True
+        c = self.rgb.dev_cfg(dev.name)
+        if c["effect"] == "Niet aansturen":
+            c["effect"] = "Statisch"
+        self.cfg["rgb"]["msi_override"] = {"enabled": True, "gpu": idx, "label": dev.name}
+        self.rgb.apply_now()
+        self.save_later()
+        return True, dev.status
+
+    def disable_msi_gpu(self, save=True):
+        if self.msi_dev:
+            self.msi_dev.stop()
+        self.msi_dev = None
+        self.rgb.extra = []
+        self.rgb.hidden_gpu = False
+        if save:
+            self.cfg["rgb"]["msi_override"] = {"enabled": False}
+            self.save_later()
 
     def restart_hw_if_needed(self):
         """Na het installeren van de sensorbibliotheek de ingebouwde bron (her)starten."""
@@ -1233,6 +1270,8 @@ class TempRGBApp(QObject):
         if self.fps:
             self.fps.stop()
         self.rgb.stop()
+        if self.msi_dev:
+            self.msi_dev.stop()
         hwscan.stop_openrgb()
         if self.tray:
             self.tray.hide()
